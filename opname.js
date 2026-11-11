@@ -1,7 +1,7 @@
 /* ==========================================================================
    Teknisi Portal - opname.js (Modul Stok Opname / Audit Fisik)
    ========================================================================== */
-import { db, ref, update, push } from './firebase-config.js';
+import { db, ref, update, push, get } from './firebase-config.js';
 
 function escapeHtml(value) {
     return String(value ?? '')
@@ -10,6 +10,41 @@ function escapeHtml(value) {
         .replace(/>/g, '&gt;')
         .replace(/"/g, '&quot;')
         .replace(/'/g, '&#39;');
+}
+
+function normalizeOpnameNoteText(value) {
+    return String(value ?? '')
+        .replace(/\r\n/g, '\n')
+        .replace(/\r/g, '\n')
+        .replace(/\n{3,}/g, '\n\n')
+        .trim();
+}
+
+function buildAppendedOpnameNote(existingNote, newNote) {
+    const cleanExisting = normalizeOpnameNoteText(existingNote);
+    const cleanNew = normalizeOpnameNoteText(newNote);
+
+    if (!cleanNew) {
+        return cleanExisting;
+    }
+
+    const normalizedExisting = cleanExisting.toLowerCase();
+    const normalizedNew = cleanNew.toLowerCase();
+
+    if (normalizedExisting.includes(normalizedNew)) {
+        return cleanExisting || cleanNew;
+    }
+
+    const now = new Date();
+    const timestamp = `${String(now.getDate()).padStart(2, '0')}/${String(now.getMonth() + 1).padStart(2, '0')}/${now.getFullYear()} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+    const teknisi = window.currentUser?.name || window.currentUser?.email || 'Teknisi';
+    const block = `[${timestamp} — Stok Opname — ${teknisi}]\n\n${cleanNew}`;
+
+    if (!cleanExisting) {
+        return block;
+    }
+
+    return `${cleanExisting}\n\n${block}`;
 }
 
 // Mengatur ketersediaan fisik (Checkbox Kiri)
@@ -312,7 +347,7 @@ function renderOpnameItems(isFullRebuild = false) {
     updateOpnameCheckedCount();
 }
 
-function submitOpname() {
+async function submitOpname() {
     const filterEl = document.getElementById('opname-branch-filter');
     if (!filterEl || !filterEl.value) {
         alert("Silakan pilih cabang audit terlebih dahulu!");
@@ -340,7 +375,7 @@ function submitOpname() {
         let hilangCount = 0;
         const auditItemsDetail = [];
 
-        checkboxes.forEach(cb => {
+        for (const cb of checkboxes) {
             const fKey = cb.getAttribute('data-key');
             const name = cb.getAttribute('data-name');
             const sn = cb.getAttribute('data-sn');
@@ -352,14 +387,12 @@ function submitOpname() {
             const catatanInput = document.getElementById(`opname-catatan-${fKey}`)?.value.trim() || '';
 
             if (!isAda) {
-                // KASUS 1: Fisik Tidak Ditemukan (HILANG)
                 hilangCount++;
                 hasDiscrepancy = true;
                 const targetStatus = (window.currentTab === 'list_laptop') ? 'Hilang/Disesuaikan' : 'Gudang';
-                
+
                 updates[`/${window.currentTab}/${fKey}/status`] = targetStatus;
-                updates[`/${window.currentTab}/${fKey}/catatan`] = 'Fisik tidak ditemukan saat stok opname.';
-                
+
                 alertSummary.push(`• [HILANG] ${name} (${kode} / SN: ${sn}) -> Status diubah ke ${targetStatus}`);
                 logDetails.push(`${name} (Hilang)`);
 
@@ -373,14 +406,24 @@ function submitOpname() {
                     catatan: 'Fisik tidak ditemukan saat opname'
                 });
             } else if (kondisiRadio === 'Bermasalah') {
-                // KASUS 2: Fisik Ada tapi BERMASALAH
                 bermasalahCount++;
                 hasDiscrepancy = true;
 
-                updates[`/${window.currentTab}/${fKey}/status`] = 'Maintenance';
-                updates[`/${window.currentTab}/${fKey}/catatan`] = catatanInput || 'Unit bermasalah saat opname.';
+                const nodePath = `/${window.currentTab}/${fKey}`;
+                const latestSnapshot = await get(ref(db, `${window.currentTab}/${fKey}`)).catch(() => null);
+                const currentItem = latestSnapshot && latestSnapshot.exists ? latestSnapshot.val() || {} : {};
+                const existingCatatan = normalizeOpnameNoteText(currentItem?.catatan || '');
+                const cleanedNote = normalizeOpnameNoteText(catatanInput);
 
-                alertSummary.push(`• [BERMASALAH] ${name} (${kode} / SN: ${sn}) -> Masuk Maintenance (${catatanInput || 'Ada kendala'})`);
+                updates[`${nodePath}/status`] = 'Maintenance';
+                if (cleanedNote) {
+                    const mergedNote = buildAppendedOpnameNote(existingCatatan, cleanedNote);
+                    if (normalizeOpnameNoteText(mergedNote) !== normalizeOpnameNoteText(existingCatatan)) {
+                        updates[`${nodePath}/catatan`] = mergedNote;
+                    }
+                }
+
+                alertSummary.push(`• [BERMASALAH] ${name} (${kode} / SN: ${sn}) -> Masuk Maintenance (${cleanedNote || 'Ada kendala'})`);
                 logDetails.push(`${name} (Maintenance)`);
 
                 auditItemsDetail.push({
@@ -390,15 +433,11 @@ function submitOpname() {
                     kode: kode,
                     spek: spek,
                     hasil: 'Bermasalah',
-                    catatan: catatanInput || 'Ada kendala fisik'
+                    catatan: cleanedNote || 'Ada kendala fisik'
                 });
             } else {
-                // KASUS 3: Fisik Ada dan NORMAL
                 normalCount++;
                 cocokCount++;
-
-                // Bersihkan catatan lama
-                updates[`/${window.currentTab}/${fKey}/catatan`] = '';
 
                 auditItemsDetail.push({
                     laptopKey: fKey,
@@ -410,9 +449,8 @@ function submitOpname() {
                     catatan: ''
                 });
             }
-        });
+        }
 
-        // Hitung Periode Minggu Otomatis (Siklus 7 Hari)
         const now = new Date();
         const tglHari = now.getDate();
         let mingguKe = 1;
@@ -425,7 +463,6 @@ function submitOpname() {
         const bulanTahun = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
         const tglFormatted = `${String(now.getDate()).padStart(2, '0')}/${String(now.getMonth() + 1).padStart(2, '0')}/${now.getFullYear()} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
 
-        // Siapkan Dokumen Riwayat Sesi Opname Baru
         const riwayatKey = push(ref(db, 'riwayat_opname')).key;
         updates[`/riwayat_opname/${riwayatKey}`] = {
             id: riwayatKey,
@@ -435,7 +472,7 @@ function submitOpname() {
             minggu_ke: mingguKe,
             cabang: filterEl.value,
             modul: window.currentTab,
-            auditor: window.currentUser.name || window.currentUser.email || 'Teknisi',
+            auditor: window.currentUser?.name || window.currentUser?.email || 'Teknisi',
             total_unit: totalItems,
             total_normal: normalCount,
             total_bermasalah: bermasalahCount,
@@ -467,7 +504,7 @@ function submitOpname() {
                 });
         }
         return;
-    
+
     } else if (window.currentTab === 'inventaris') {
         const inputs = Array.from(document.querySelectorAll('input[name="opname_stock_input"]'));
         totalItems = inputs.length;
