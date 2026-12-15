@@ -54,11 +54,11 @@ export const fieldsTemplate = {
         <div class="grid grid-cols-2 gap-2">
             <div>
                 <label class="block text-sm font-medium text-gray-700 mb-1">Tgl Mulai Sewa</label>
-                <input type="date" name="tgl_mulai" required class="w-full border border-gray-300 rounded-lg p-2.5 text-sm focus:ring-2 focus:ring-cyan-500 focus:outline-none">
+                <input type="date" id="penyewaan-tgl-mulai" name="tgl_mulai" onchange="window.recalculatePenyewaanTotal()" required class="w-full border border-gray-300 rounded-lg p-2.5 text-sm focus:ring-2 focus:ring-cyan-500 focus:outline-none">
             </div>
             <div>
                 <label class="block text-sm font-medium text-gray-700 mb-1">Tgl Selesai Sewa</label>
-                <input type="date" name="tgl_selesai" required class="w-full border border-gray-300 rounded-lg p-2.5 text-sm focus:ring-2 focus:ring-cyan-500 focus:outline-none">
+                <input type="date" id="penyewaan-tgl-selesai" name="tgl_selesai" onchange="window.recalculatePenyewaanTotal()" required class="w-full border border-gray-300 rounded-lg p-2.5 text-sm focus:ring-2 focus:ring-cyan-500 focus:outline-none">
             </div>
         </div>
         <div class="md:col-span-2 space-y-1.5">
@@ -71,7 +71,8 @@ export const fieldsTemplate = {
         </div>
         <div>
             <label class="block text-sm font-medium text-gray-700 mb-1">Total Biaya Sewa (Rp)</label>
-            <input type="text" name="total_biaya" oninput="this.value = window.formatCurrencyInput(this.value)" placeholder="Contoh: 150.000" required class="w-full border border-gray-300 rounded-lg p-2.5 text-sm focus:ring-2 focus:ring-cyan-500 focus:outline-none">
+            <input type="text" id="penyewaan-total-biaya" name="total_biaya" oninput="this.value = window.formatCurrencyInput(this.value)" placeholder="Contoh: 150.000" required class="w-full border border-gray-300 rounded-lg p-2.5 text-sm focus:ring-2 focus:ring-cyan-500 focus:outline-none">
+            <p class="text-[11px] text-slate-400 mt-1">*Total otomatis dijumlahkan dari subtotal setiap unit (tetap bisa diedit manual).</p>
         </div>
     `,
     cctv: `
@@ -204,6 +205,22 @@ export const fieldsTemplate = {
                 <option value="Maintenance">Perbaikan / Rusak</option>
                 <option value="Terjual">Sudah Terjual</option>
                 <option value="Staf">Digunakan Oleh Staf</option>
+            </select>
+        </div>
+        <div>
+            <label class="block text-sm font-medium text-gray-700 mb-1">Harga Aset / Unit (Rp)</label>
+            <input type="text" name="harga_aset" oninput="this.value = window.formatCurrencyInput(this.value)" placeholder="Contoh: 3.500.000" class="w-full border border-gray-300 rounded-lg p-2.5 text-sm focus:ring-2 focus:ring-cyan-500 focus:outline-none">
+        </div>
+        <div>
+            <label class="block text-sm font-medium text-gray-700 mb-1">Harga Sewa Default (Rp)</label>
+            <input type="text" name="harga_sewa" oninput="this.value = window.formatCurrencyInput(this.value)" placeholder="Contoh: 150.000" class="w-full border border-gray-300 rounded-lg p-2.5 text-sm focus:ring-2 focus:ring-cyan-500 focus:outline-none">
+        </div>
+        <div>
+            <label class="block text-sm font-medium text-gray-700 mb-1">Satuan Tarif Sewa</label>
+            <select name="satuan_sewa" class="w-full border border-gray-300 rounded-lg p-2.5 text-sm focus:ring-2 focus:ring-cyan-500 focus:outline-none bg-white">
+                <option value="Hari">Per Hari</option>
+                <option value="Bulan">Per Bulan</option>
+                <option value="Tahun">Per Tahun</option>
             </select>
         </div>
 
@@ -680,7 +697,7 @@ export const tableHeaders = {
     penyewaan: ['ID', 'Tanggal', 'Cabang', 'Penyewa', 'No. WhatsApp', 'Unit & SN', 'Tanggal Sewa', 'Total Unit', 'Total Biaya', 'Status', 'Aksi'],
     cctv: ['ID', 'Tanggal Input', 'Tanggal Selesai', 'Cabang', 'Klien', 'Lokasi', 'Kamera', 'Tim Teknisi', 'Progres', 'Status', 'Aksi'],
     list_akun_cctv: ['ID', 'Cabang', 'Nama Pelanggan', 'Lokasi', 'Perangkat', 'Username', 'Password', 'Email', 'Password Email', 'Pola', 'Catatan', 'Aksi'],
-    list_laptop: ['ID', 'Jenis Unit', 'Tanggal Input', 'Cabang', 'Kode Toko', 'Merk', 'Tipe', 'Serial Number (SN)', 'Spesifikasi Teknik', 'Status', 'Catatan', 'Aksi'],
+    list_laptop: ['ID', 'Jenis Unit', 'Tanggal Input', 'Cabang', 'Kode Toko', 'Merk', 'Tipe', 'Serial Number (SN)', 'Spesifikasi Teknik', 'Harga Aset', 'Harga Sewa', 'Total Sewa', 'Status', 'Catatan', 'Aksi'],
     laptop_display: ['ID', 'Kode', 'Tanggal Masuk', 'Tgl Selesai Cek', 'Cabang', 'Teknisi', 'Merk', 'Tipe Model', 'Serial Number (SN)', 'Spesifikasi Ringkas', 'Harga Jual', 'Status Display', 'Catatan', 'Aksi'],
     inventaris: ['ID', 'Tanggal', 'Cabang', 'Nama Barang', 'Kode SKU', 'Kategori', 'Stok', 'Satuan', 'Lokasi Rak', 'Kondisi', 'Catatan', 'Aksi'],
     riwayat_opname: ['No', 'Kode', 'Unit Laptop & SN', 'Spesifikasi', 'Minggu 1 (Tgl 01–07)', 'Minggu 2 (Tgl 08–14)', 'Minggu 3 (Tgl 15–21)', 'Minggu 4 (Tgl 22–28)', 'Minggu 5 (Tgl 29–31)'],
@@ -697,7 +714,7 @@ export const dataKeysMapping = {
     penyewaan: ['id', 'tanggal', 'cabang', 'penyewa', 'no_wa', 'unit', 'tgl_mulai', 'total_unit', 'total_biaya', 'status'],
     cctv: ['id', 'tanggal', 'tanggal_selesai', 'cabang', 'klien', 'lokasi', 'jumlah_cctv', 'tim_teknisi', 'progres', 'status'],
     list_akun_cctv: ['id', 'cabang', 'nama_pelanggan', 'lokasi', 'perangkat', 'username', 'password', 'email', 'password_email', 'pola', 'catatan'],
-    list_laptop: ['id', 'jenis_unit', 'tanggal', 'cabang', 'kode_toko', 'merk', 'tipe', 'sn', 'spek', 'status', 'catatan'],
+    list_laptop: ['id', 'jenis_unit', 'tanggal', 'cabang', 'kode_toko', 'merk', 'tipe', 'sn', 'spek', 'harga_aset', 'harga_sewa', 'jumlah_transaksi', 'status', 'catatan'],
     laptop_display: ['id', 'kode', 'tanggal', 'tgl_selesai_cek', 'cabang', 'teknisi', 'merk', 'tipe', 'sn', 'spek_singkat', 'harga_jual', 'status', 'catatan'],
     inventaris: ['id', 'tanggal', 'cabang', 'nama_barang', 'kode_barang', 'kategori', 'stok', 'satuan', 'lokasi_rak', 'kondisi', 'catatan'],
     riwayat_opname: ['no', 'kode', 'unit_laptop', 'spek', 'minggu_1', 'minggu_2', 'minggu_3', 'minggu_4', 'minggu_5'],
@@ -730,7 +747,7 @@ export const importTemplatesHeaders = {
     services: ['Tanggal', 'Cabang', 'Pelanggan', 'No. WhatsApp', 'Perangkat', 'Gejala / Kerusakan', 'Status'],
     penyewaan: ['Tanggal', 'Cabang', 'Penyewa', 'No. WhatsApp', 'Tanggal Mulai', 'Tanggal Selesai', 'Total Biaya', 'Status', 'Unit & SN'],
     cctv: ['Tanggal', 'Tanggal Selesai', 'Cabang', 'Klien / Instansi', 'Lokasi Pemasangan', 'Jumlah Kamera', 'Tim Teknisi', 'Progres', 'Status Proyek'],
-    list_laptop: ['Jenis Unit', 'Tanggal Input', 'Cabang', 'Kode Toko', 'Merk', 'Tipe', 'Serial Number (SN)', 'Spesifikasi Teknik', 'Status', 'Catatan'],
+    list_laptop: ['Jenis Unit', 'Tanggal Input', 'Cabang', 'Kode Toko', 'Merk', 'Tipe', 'Serial Number (SN)', 'Spesifikasi Teknik', 'Harga Aset', 'Harga Sewa', 'Satuan Sewa', 'Status', 'Catatan'],
     laptop_display: ['Kode', 'Tanggal Masuk', 'Tanggal Selesai Cek', 'Cabang', 'Nama Teknisi', 'Merk', 'Tipe Model', 'Serial Number (SN)', 'Harga Jual', 'Status Display', 'Catatan', 'Spesifikasi Ringkas'],
     list_office: ['Tanggal', 'Nama User', 'Akun', 'Password', 'Pemulihan', 'Tipe Akun', 'Lisensi', 'Server Utama', 'Name', 'Masa Aktif', 'Status'],
     master_jasa: ['Nama Jasa', 'Biaya Jasa'],
@@ -742,7 +759,7 @@ export const importTemplatesKeys = {
     services: ['tanggal', 'cabang', 'pelanggan', 'no_wa', 'perangkat', 'kerusakan', 'status'],
     penyewaan: ['tanggal', 'cabang', 'penyewa', 'no_wa', 'tgl_mulai', 'tgl_selesai', 'total_biaya', 'status', 'unit'],
     cctv: ['tanggal', 'tanggal_selesai', 'cabang', 'klien', 'lokasi', 'jumlah_cctv', 'tim_teknisi', 'progres', 'status'],
-    list_laptop: ['jenis_unit', 'tanggal', 'cabang', 'kode_toko', 'merk', 'tipe', 'sn', 'spek', 'status', 'catatan'],
+    list_laptop: ['jenis_unit', 'tanggal', 'cabang', 'kode_toko', 'merk', 'tipe', 'sn', 'spek', 'harga_aset', 'harga_sewa', 'satuan_sewa', 'status', 'catatan'],
     laptop_display: ['kode', 'tanggal', 'tgl_selesai_cek', 'cabang', 'teknisi', 'merk', 'tipe', 'sn', 'harga_jual', 'status', 'catatan', 'spek_singkat'],
     inventaris: ['tanggal', 'cabang', 'nama_barang', 'kategori', 'stok', 'satuan', 'lokasi_rak', 'kondisi', 'catatan'],
     list_office: ['tanggal', 'nama_user', 'akun', 'password', 'pemulihan', 'tipe_akun', 'office', 'server_utama', 'name', 'workspace_expired', 'status'],

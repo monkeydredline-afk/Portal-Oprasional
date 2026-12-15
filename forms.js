@@ -8,6 +8,21 @@ function isPermitted(val) {
     return val === true || val === 'true';
 }
 
+function rentalDaysBetween(startValue, endValue) {
+    if (!startValue || !endValue) return 0;
+    const start = new Date(`${startValue}T00:00:00`);
+    const end = new Date(`${endValue}T00:00:00`);
+    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end < start) return 0;
+    return Math.max(1, Math.round((end - start) / 86400000));
+}
+
+function rentalDuration(days, satuan) {
+    if (!days) return 0;
+    if (satuan === 'Bulan') return Math.max(1, Math.ceil(days / 30));
+    if (satuan === 'Tahun') return Math.max(1, Math.ceil(days / 365));
+    return days;
+}
+
 // ==========================================================================
 // PENGENDALI PENDAFTARAN DATA BARU (FORM UTAMA)
 // ==========================================================================
@@ -180,7 +195,7 @@ function handleSubmit(e) {
 
     if (window.currentTab === 'penyewaan') {
         if (window.selectedLaptopKeys.length === 0) {
-            alert("Silakan pilih minimal 1 laptop!");
+            alert("Silakan pilih minimal 1 laptop / printer!");
             if (btnSubmit) {
                 btnSubmit.innerHTML = originalText;
                 btnSubmit.disabled = false;
@@ -189,12 +204,39 @@ function handleSubmit(e) {
         }
 
         let listUnitSewa = [];
+        let unitItems = [];
         const masterLaptop = window.globalDataCloud['list_laptop'] || [];
+        const customPricesMap = window.selectedLaptopCustomPrices || {};
+        const rentalSettings = window.selectedLaptopRentalSettings || {};
+        const days = rentalDaysBetween(formData.get('tgl_mulai'), formData.get('tgl_selesai'));
+        let calculatedTotal = 0;
         
         window.selectedLaptopKeys.forEach(key => {
             const targetLap = masterLaptop.find(l => l._firebaseKey === key);
             if (targetLap) {
-                listUnitSewa.push(`• ${targetLap.merk} ${targetLap.tipe} [SN: ${targetLap.sn || 'Tanpa SN'}] [Kode: ${targetLap.kode_toko || '-'}]`);
+                const rawCustomPrice = customPricesMap[key] !== undefined 
+                    ? customPricesMap[key] 
+                    : (Number(targetLap.harga_sewa) || 0);
+                const hargaSatuan = Number(String(rawCustomPrice).replace(/\D/g, '')) || 0;
+                const satuanSewa = rentalSettings[key]?.satuan_sewa || targetLap.satuan_sewa || 'Hari';
+                const durasiSewa = rentalDuration(days, satuanSewa);
+                const subtotal = hargaSatuan * durasiSewa;
+                calculatedTotal += subtotal;
+                const namaUnit = `${targetLap.merk || ''} ${targetLap.tipe || ''}`.trim();
+                const hargaLabel = hargaSatuan > 0 ? ` [Rp ${hargaSatuan.toLocaleString('id-ID')}/${satuanSewa}]` : '';
+
+                listUnitSewa.push(`• ${namaUnit} [SN: ${targetLap.sn || 'Tanpa SN'}] [Kode: ${targetLap.kode_toko || '-'}]${hargaLabel}`);
+                unitItems.push({
+                    key: key,
+                    nama: namaUnit,
+                    jenis_unit: targetLap.jenis_unit || 'Laptop',
+                    sn: targetLap.sn || 'Tanpa SN',
+                    kode_toko: targetLap.kode_toko || '-',
+                    satuan_sewa: satuanSewa,
+                    harga_satuan: hargaSatuan,
+                    durasi_sewa: durasiSewa,
+                    subtotal: subtotal
+                });
                 laptopKeysToUpdate.push(key);
             }
         });
@@ -203,12 +245,12 @@ function handleSubmit(e) {
         newDataItem.no_wa = formData.get('no_wa');
         newDataItem.tgl_mulai = formData.get('tgl_mulai');
         newDataItem.tgl_selesai = formData.get('tgl_selesai');
-        
-        newDataItem.total_biaya = String(formData.get('total_biaya') || '').replace(/\D/g, '');
-        
+        newDataItem.total_biaya = String(formData.get('total_biaya') || '').replace(/\D/g, '') || String(calculatedTotal);
         newDataItem.status = 'Proses';
         newDataItem.unit = listUnitSewa.join(', ');
+        newDataItem.unit_items = unitItems;
         newDataItem._linkedLaptopKeys = laptopKeysToUpdate;
+        newDataItem.riwayat_perpanjangan = [];
         logDetail = `Penyewa: ${newDataItem.penyewa} dengan unit sewa: ${newDataItem.unit} di cabang ${newDataItem.cabang}`;
     } else if (window.currentTab === 'list_laptop') {
         const jenisUnit = formData.get('jenis_unit') || 'Laptop';
@@ -218,6 +260,9 @@ function handleSubmit(e) {
         newDataItem.tipe = formData.get('tipe');
         newDataItem.sn = formData.get('sn');
         newDataItem.kode_toko = formData.get('kode_toko');
+        newDataItem.harga_aset = String(formData.get('harga_aset') || '').replace(/\D/g, '') || '0';
+        newDataItem.harga_sewa = String(formData.get('harga_sewa') || '').replace(/\D/g, '') || '0';
+        newDataItem.satuan_sewa = formData.get('satuan_sewa') || 'Hari';
         newDataItem.status = formData.get('status');
         newDataItem.catatan = formData.get('catatan') || '';
 
@@ -368,19 +413,17 @@ function handleSubmit(e) {
 
     const targetRef = ref(db, window.currentTab);
     const newPostRef = push(targetRef);
-    
-    set(newPostRef, newDataItem)
+    const createUpdates = { [`${window.currentTab}/${newPostRef.key}`]: newDataItem };
+    if (window.currentTab === 'penyewaan') {
+        laptopKeysToUpdate.forEach(laptopKey => { createUpdates[`list_laptop/${laptopKey}/status`] = 'Disewa'; });
+    }
+    const savePromise = window.currentTab === 'penyewaan' ? update(ref(db), createUpdates) : set(newPostRef, newDataItem);
+    savePromise
         .then(() => {
             if (window.currentTab === 'inventaris') {
                 if (window.refreshInventarisFieldOptions) window.refreshInventarisFieldOptions();
             }
 
-            if (window.currentTab === 'penyewaan' && laptopKeysToUpdate.length > 0) {
-                laptopKeysToUpdate.forEach(laptopKey => {
-                    const laptopStatusRef = ref(db, `list_laptop/${laptopKey}`);
-                    update(laptopStatusRef, { status: "Disewa" });
-                });
-            }
             if (window.logActivity) window.logActivity('Tambah', window.currentTab, `Menambahkan data baru pada modul ${window.currentTab}: ${logDetail}.`);
             if (window.showToast) window.showToast("Data berhasil disimpan secara real-time!");
             e.target.reset();
@@ -401,7 +444,10 @@ function handleSubmit(e) {
             }
 
             window.selectedLaptopKeys = []; 
+            window.selectedLaptopCustomPrices = {};
+            window.selectedLaptopRentalSettings = {};
             if(window.currentTab === 'penyewaan' && window.populateLaptopCheckboxes) window.populateLaptopCheckboxes();
+            if(window.currentTab === 'penyewaan' && window.recalculatePenyewaanTotal) window.recalculatePenyewaanTotal();
         })
         .catch((error) => {
             const message = error && error.message ? error.message : String(error);
@@ -431,6 +477,7 @@ function handleUpdateSubmit(e) {
 
     let updatedData = {};
     let itemDescription = '';
+    const rentalStatusUpdates = {};
 
     const btnUpdate = e.target.querySelector('button[type="submit"]');
     let originalText = '';
@@ -614,6 +661,9 @@ function handleUpdateSubmit(e) {
         updatedData.merk = document.getElementById('edit-merk').value;
         updatedData.tipe = document.getElementById('edit-tipe').value;
         updatedData.sn = document.getElementById('edit-sn').value;
+        updatedData.harga_aset = String(document.getElementById('edit-harga_aset')?.value || '').replace(/\D/g, '') || '0';
+        updatedData.harga_sewa = String(document.getElementById('edit-harga_sewa')?.value || '').replace(/\D/g, '') || '0';
+        updatedData.satuan_sewa = document.getElementById('edit-satuan_sewa')?.value || 'Hari';
         updatedData.spek = document.getElementById('edit-spek').value;
         updatedData.status = document.getElementById('edit-status').value;
         updatedData.catatan = document.getElementById('edit-catatan').value;
@@ -683,21 +733,39 @@ function handleUpdateSubmit(e) {
 
         let newStatus = document.getElementById('edit-status').value;
         const oldTglSelesai = targetItem?.tgl_selesai;
+        const isPerpanjangan = (newStatus !== 'Dibatalkan' && newStatus !== 'Selesai' && oldTglSelesai && new Date(tglSelesaiVal) > new Date(oldTglSelesai));
 
-        if (newStatus !== 'Dibatalkan' && oldTglSelesai && new Date(tglSelesaiVal) > new Date(oldTglSelesai)) {
+        if (isPerpanjangan) {
             newStatus = 'Perpanjangan';
         }
+
+        const biayaPerpanjangan = isPerpanjangan 
+            ? (Number(String(document.getElementById('edit-biaya-perpanjangan')?.value || '').replace(/\D/g, '')) || 0)
+            : 0;
 
         updatedData.penyewa = document.getElementById('edit-penyewa').value;
         updatedData.no_wa = document.getElementById('edit-no_wa').value;
         updatedData.tgl_mulai = tglMulaiVal;
         updatedData.tgl_selesai = tglSelesaiVal;
-        updatedData.total_biaya = String(document.getElementById('edit-total_biaya').value || '').replace(/\D/g, '');
+        updatedData.total_biaya = String(document.getElementById('edit-total_biaya').value || '').replace(/\D/g, '') || '0';
         updatedData.status = newStatus;
         updatedData.cabang = document.getElementById('edit-cabang')?.value || targetItem?.cabang || window.currentUser.branch || 'Head Office'; 
 
+        const existingHistory = Array.isArray(targetItem?.riwayat_perpanjangan) ? [...targetItem.riwayat_perpanjangan] : [];
+        if (isPerpanjangan) {
+            const now = new Date();
+            const tglProses = `${String(now.getDate()).padStart(2, '0')}/${String(now.getMonth() + 1).padStart(2, '0')}/${now.getFullYear()}`;
+            existingHistory.push({
+                tanggal_proses: tglProses,
+                dari_tgl: oldTglSelesai,
+                sampai_tgl: tglSelesaiVal,
+                biaya_perpanjangan: biayaPerpanjangan
+            });
+        }
+        updatedData.riwayat_perpanjangan = existingHistory;
+
         if (!window.editSelectedLaptopKeys || window.editSelectedLaptopKeys.length === 0) {
-            alert("Silakan centang minimal 1 unit laptop!");
+            alert("Silakan centang minimal 1 unit laptop / printer!");
             if (btnUpdate) {
                 btnUpdate.innerHTML = originalText;
                 btnUpdate.disabled = false;
@@ -706,38 +774,70 @@ function handleUpdateSubmit(e) {
         }
 
         const masterLaptop = window.globalDataCloud['list_laptop'] || [];
+        const editCustomMap = window.editSelectedLaptopCustomPrices || {};
+        const editRentalSettings = window.editSelectedLaptopRentalSettings || {};
+        const days = rentalDaysBetween(tglMulaiVal, tglSelesaiVal);
+        let calculatedTotal = 0;
         let listUnitSewa = [];
+        let unitItems = [];
+
         window.editSelectedLaptopKeys.forEach(key => {
             const targetLap = masterLaptop.find(l => l._firebaseKey === key);
             if (targetLap) {
-                listUnitSewa.push(`• ${targetLap.merk} ${targetLap.tipe} [SN: ${targetLap.sn || 'Tanpa SN'}] [Kode: ${targetLap.kode_toko || '-'}]`);
+                const rawCustomPrice = editCustomMap[key] !== undefined 
+                    ? editCustomMap[key] 
+                    : (Number(targetLap.harga_sewa) || 0);
+                const hargaSatuan = Number(String(rawCustomPrice).replace(/\D/g, '')) || 0;
+                const satuanSewa = editRentalSettings[key]?.satuan_sewa || targetLap.satuan_sewa || targetItem?.paket_sewa || 'Hari';
+                const durasiSewa = rentalDuration(days, satuanSewa);
+                const subtotal = hargaSatuan * durasiSewa;
+                calculatedTotal += subtotal;
+                const namaUnit = `${targetLap.merk || ''} ${targetLap.tipe || ''}`.trim();
+                const hargaLabel = hargaSatuan > 0 ? ` [Rp ${hargaSatuan.toLocaleString('id-ID')}/${satuanSewa}]` : '';
+
+                listUnitSewa.push(`• ${namaUnit} [SN: ${targetLap.sn || 'Tanpa SN'}] [Kode: ${targetLap.kode_toko || '-'}]${hargaLabel}`);
+                unitItems.push({
+                    key: key,
+                    nama: namaUnit,
+                    jenis_unit: targetLap.jenis_unit || 'Laptop',
+                    sn: targetLap.sn || 'Tanpa SN',
+                    kode_toko: targetLap.kode_toko || '-',
+                    satuan_sewa: satuanSewa,
+                    harga_satuan: hargaSatuan,
+                    durasi_sewa: durasiSewa,
+                    subtotal: subtotal
+                });
             }
         });
         updatedData.unit = listUnitSewa.join(', ');
+        updatedData.unit_items = unitItems;
         updatedData._linkedLaptopKeys = window.editSelectedLaptopKeys;
-        itemDescription = `Penyewa: ${updatedData.penyewa} (${updatedData.unit})`;
+        if (!isPerpanjangan && !document.getElementById('edit-total_biaya').value) updatedData.total_biaya = String(calculatedTotal);
+        itemDescription = `Penyewa: ${updatedData.penyewa} (${updatedData.unit})${isPerpanjangan ? ` [Perpanjangan s/d ${tglSelesaiVal}: +Rp ${biayaPerpanjangan.toLocaleString('id-ID')}]` : ''}`;
 
         const sewaItem = (window.globalDataCloud['penyewaan'] || []).find(item => item._firebaseKey === firebaseKey);
-        const oldKeys = sewaItem && sewaItem._linkedLaptopKeys ? sewaItem._linkedLaptopKeys : [];
+        const oldKeys = [...(sewaItem?._linkedLaptopKeys || (Array.isArray(sewaItem?.unit_items) ? sewaItem.unit_items.map(it => it.key).filter(Boolean) : []))];
+        if (oldKeys.length === 0 && sewaItem?.unit) {
+            (window.globalDataCloud['list_laptop'] || []).forEach(lap => {
+                if (lap.sn && String(sewaItem.unit).toLowerCase().includes(`[sn: ${String(lap.sn).toLowerCase()}]`)) oldKeys.push(lap._firebaseKey);
+            });
+        }
         const newKeys = window.editSelectedLaptopKeys;
 
         if (newStatus === 'Dibatalkan' || newStatus === 'Selesai') {
             const allKeys = new Set([...oldKeys, ...newKeys]);
             allKeys.forEach(key => {
-                const laptopStatusRef = ref(db, `list_laptop/${key}`);
-                update(laptopStatusRef, { status: "Tersedia" });
+                rentalStatusUpdates[`list_laptop/${key}/status`] = 'Tersedia';
             });
         } else {
             oldKeys.forEach(key => {
                 if (!newKeys.includes(key)) {
-                    const laptopStatusRef = ref(db, `list_laptop/${key}`);
-                    update(laptopStatusRef, { status: "Tersedia" });
+                    rentalStatusUpdates[`list_laptop/${key}/status`] = 'Tersedia';
                 }
             });
             
             newKeys.forEach(key => {
-                const laptopStatusRef = ref(db, `list_laptop/${key}`);
-                update(laptopStatusRef, { status: "Disewa" });
+                rentalStatusUpdates[`list_laptop/${key}/status`] = 'Disewa';
             });
         }
     } else if (window.currentTab === 'list_office') {
@@ -799,8 +899,10 @@ function handleUpdateSubmit(e) {
         itemDescription = `User: ${updatedData.name} (${updatedData.email}) - Posisi: ${updatedData.role}`;
     }
 
-    const targetRef = ref(db, `${window.currentTab}/${firebaseKey}`);
-    update(targetRef, updatedData)
+    const updatePromise = window.currentTab === 'penyewaan'
+        ? update(ref(db), { [`${window.currentTab}/${firebaseKey}`]: updatedData, ...rentalStatusUpdates })
+        : update(ref(db, `${window.currentTab}/${firebaseKey}`), updatedData);
+    updatePromise
         .then(() => {
             if (window.logActivity) window.logActivity('Ubah', window.currentTab, `Mengubah data pada ID: ${targetItem.id || '-'} (${itemDescription}).`);
             if (window.showToast) window.showToast("Data berhasil diperbarui secara real-time!");

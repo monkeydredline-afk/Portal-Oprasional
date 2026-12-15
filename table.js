@@ -40,6 +40,218 @@ function parseFlexibleDate(dateStr) {
     }
     return null;
 }
+function parseLocalYmd(dateStr) {
+    if (!dateStr) return null;
+    const parts = String(dateStr).trim().split('-');
+    if (parts.length !== 3) return null;
+    return new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
+}
+
+function calculateRentalMultiplier(tglMulaiStr, tglSelesaiStr, paket = 'Hari') {
+    const start = parseLocalYmd(tglMulaiStr);
+    const end = parseLocalYmd(tglSelesaiStr);
+    if (!start || !end || end < start) {
+        return { diffDays: 0, multiplier: 0, label: '0 Hari' };
+    }
+
+    let diffDays = Math.round((end - start) / (1000 * 60 * 60 * 24));
+    if (diffDays === 0) diffDays = 1; // Sewa di hari yang sama minimal dihitung 1 hari
+
+    if (paket === 'Bulan') {
+        const multiplier = Math.max(1, Math.ceil(diffDays / 30));
+        return { diffDays, multiplier, label: `${multiplier} Bulan (${diffDays} Hari)` };
+    }
+    if (paket === 'Tahun') {
+        const multiplier = Math.max(1, Math.ceil(diffDays / 365));
+        return { diffDays, multiplier, label: `${multiplier} Tahun (${diffDays} Hari)` };
+    }
+    return { diffDays, multiplier: diffDays, label: `${diffDays} Hari` };
+}
+
+function rentalUnitMultiplier(diffDays, satuan = 'Hari') {
+    if (!diffDays) return 0;
+    if (satuan === 'Bulan') return Math.max(1, Math.ceil(diffDays / 30));
+    if (satuan === 'Tahun') return Math.max(1, Math.ceil(diffDays / 365));
+    return Math.max(1, diffDays);
+}
+
+function getUnitRentalTransactions(unitItem) {
+    if (!unitItem) return [];
+    const allSewa = window.globalDataCloud['penyewaan'] || [];
+    const unitKey = unitItem._firebaseKey;
+    const unitSn = String(unitItem.sn || '').trim().toLowerCase();
+
+    return allSewa
+        .filter(sewa => {
+            if (!sewa || sewa.status === 'Dibatalkan') return false;
+            if (Array.isArray(sewa._linkedLaptopKeys) && unitKey && sewa._linkedLaptopKeys.includes(unitKey)) return true;
+            if (Array.isArray(sewa.unit_items) && sewa.unit_items.some(it => it?.key === unitKey)) return true;
+            if (unitSn && unitSn !== '-' && unitSn !== 'tanpa sn') {
+                return String(sewa.unit || '').toLowerCase().includes(`[sn: ${unitSn}]`);
+            }
+            return false;
+        })
+        .sort((a, b) => (Number(b.id) || 0) - (Number(a.id) || 0));
+}
+
+function getRentalLinkedKeys(sewaItem) {
+    if (Array.isArray(sewaItem?._linkedLaptopKeys) && sewaItem._linkedLaptopKeys.length) return [...sewaItem._linkedLaptopKeys];
+    if (Array.isArray(sewaItem?.unit_items) && sewaItem.unit_items.some(it => it?.key)) return sewaItem.unit_items.map(it => it.key).filter(Boolean);
+    const unitText = String(sewaItem?.unit || '').toLowerCase();
+    return (window.globalDataCloud['list_laptop'] || []).filter(lap => lap.sn && unitText.includes(`[sn: ${String(lap.sn).toLowerCase()}]`)).map(lap => lap._firebaseKey);
+}
+
+window.recalculatePenyewaanTotal = function() {
+    const tglMulai = document.getElementById('penyewaan-tgl-mulai')?.value || '';
+    const tglSelesai = document.getElementById('penyewaan-tgl-selesai')?.value || '';
+    const totalInput = document.getElementById('penyewaan-total-biaya');
+    const { diffDays } = calculateRentalMultiplier(tglMulai, tglSelesai, 'Hari');
+
+    const selectedKeys = window.selectedLaptopKeys || [];
+    const masterLaptop = window.globalDataCloud['list_laptop'] || [];
+    const customMap = window.selectedLaptopCustomPrices || {};
+
+    let grandTotal = 0;
+    selectedKeys.forEach(key => {
+        const lap = masterLaptop.find(l => l._firebaseKey === key);
+        const unitPrice = customMap[key] !== undefined 
+            ? (Number(customMap[key]) || 0) 
+            : (Number(lap?.harga_sewa) || 0);
+        const satuan = document.getElementById(`unit-satuan-${key}`)?.value || window.selectedLaptopRentalSettings?.[key]?.satuan_sewa || lap?.satuan_sewa || 'Hari';
+        const multiplier = rentalUnitMultiplier(diffDays, satuan);
+        if (!window.selectedLaptopRentalSettings) window.selectedLaptopRentalSettings = {};
+        window.selectedLaptopRentalSettings[key] = { ...(window.selectedLaptopRentalSettings[key] || {}), satuan_sewa: satuan };
+        const sub = unitPrice * multiplier;
+        grandTotal += sub;
+
+        const subEl = document.getElementById(`unit-subtotal-${key}`);
+        if (subEl) {
+            const durationEl = document.getElementById(`unit-duration-${key}`);
+            if (durationEl) durationEl.innerText = multiplier > 0 ? `${multiplier} ${satuan} (${diffDays} Hari)` : 'Isi tanggal sewa';
+            subEl.innerText = multiplier > 0 ? `Subtotal: Rp ${sub.toLocaleString('id-ID')}` : 'Isi tanggal sewa';
+        }
+    });
+
+    if (totalInput && selectedKeys.length > 0 && diffDays > 0) {
+        totalInput.value = window.formatCurrencyInput(String(grandTotal));
+    } else if (totalInput) {
+        totalInput.value = '';
+    }
+};
+
+window.updateSelectedLaptopRentalUnit = function(key, selectEl) {
+    if (!window.selectedLaptopRentalSettings) window.selectedLaptopRentalSettings = {};
+    window.selectedLaptopRentalSettings[key] = { ...(window.selectedLaptopRentalSettings[key] || {}), satuan_sewa: selectEl.value };
+    window.recalculatePenyewaanTotal();
+};
+
+window.updateEditSelectedLaptopRentalUnit = function(key, selectEl) {
+    if (!window.editSelectedLaptopRentalSettings) window.editSelectedLaptopRentalSettings = {};
+    window.editSelectedLaptopRentalSettings[key] = { ...(window.editSelectedLaptopRentalSettings[key] || {}), satuan_sewa: selectEl.value };
+    window.onEditPenyewaanDateOrUnitChange(true);
+};
+
+window.updateSelectedLaptopCustomPrice = function(key, inputEl) {
+    const cleanNum = Number(String(inputEl.value || '').replace(/\D/g, '')) || 0;
+    if (!window.selectedLaptopCustomPrices) window.selectedLaptopCustomPrices = {};
+    window.selectedLaptopCustomPrices[key] = cleanNum;
+    inputEl.value = window.formatCurrencyInput(inputEl.value);
+    window.recalculatePenyewaanTotal();
+};
+
+window.updateEditSelectedLaptopCustomPrice = function(key, inputEl) {
+    const cleanNum = Number(String(inputEl.value || '').replace(/\D/g, '')) || 0;
+    if (!window.editSelectedLaptopCustomPrices) window.editSelectedLaptopCustomPrices = {};
+    window.editSelectedLaptopCustomPrices[key] = cleanNum;
+    inputEl.value = window.formatCurrencyInput(inputEl.value);
+    window.onEditPenyewaanDateOrUnitChange(true);
+};
+
+window.onEditPenyewaanDateOrUnitChange = function(isUserInteraction = true) {
+    const tglMulai = document.getElementById('edit-tgl_mulai')?.value || '';
+    const tglSelesai = document.getElementById('edit-tgl_selesai')?.value || '';
+    const statusVal = document.getElementById('edit-status')?.value || 'Proses';
+
+    const perpanjanganBox = document.getElementById('edit-perpanjangan-container');
+    const perpanjanganDurasiEl = document.getElementById('edit-perpanjangan-durasi-info');
+    const perpanjanganInput = document.getElementById('edit-biaya-perpanjangan');
+    const totalInput = document.getElementById('edit-total_biaya');
+
+    const { diffDays } = calculateRentalMultiplier(tglMulai, tglSelesai, 'Hari');
+
+    const baseCtx = window.editPenyewaanBaseContext || { oldTglSelesai: '', baseTotalBiaya: 0 };
+    const oldEnd = parseLocalYmd(baseCtx.oldTglSelesai);
+    const newEnd = parseLocalYmd(tglSelesai);
+    const isPerpanjangan = (statusVal !== 'Dibatalkan' && statusVal !== 'Selesai' && oldEnd && newEnd && newEnd > oldEnd);
+
+    const selectedKeys = window.editSelectedLaptopKeys || [];
+    const masterLaptop = window.globalDataCloud['list_laptop'] || [];
+    const customMap = window.editSelectedLaptopCustomPrices || {};
+
+    selectedKeys.forEach(key => {
+        const lap = masterLaptop.find(l => l._firebaseKey === key);
+        const unitPrice = customMap[key] !== undefined 
+            ? (Number(customMap[key]) || 0) 
+            : (Number(lap?.harga_sewa) || 0);
+        const satuan = document.getElementById(`edit-unit-satuan-${key}`)?.value || window.editSelectedLaptopRentalSettings?.[key]?.satuan_sewa || lap?.satuan_sewa || 'Hari';
+        if (!window.editSelectedLaptopRentalSettings) window.editSelectedLaptopRentalSettings = {};
+        window.editSelectedLaptopRentalSettings[key] = { ...(window.editSelectedLaptopRentalSettings[key] || {}), satuan_sewa: satuan };
+        const multiplier = rentalUnitMultiplier(diffDays, satuan);
+        const subEl = document.getElementById(`edit-unit-subtotal-${key}`);
+        if (subEl) {
+            const sub = unitPrice * multiplier;
+            const durationEl = document.getElementById(`edit-unit-duration-${key}`);
+            if (durationEl) durationEl.innerText = multiplier > 0 ? `${multiplier} ${satuan} (${diffDays} Hari)` : 'Isi tanggal sewa';
+            subEl.innerText = multiplier > 0 ? `Subtotal: Rp ${sub.toLocaleString('id-ID')}` : 'Isi tanggal sewa';
+        }
+    });
+
+    if (isPerpanjangan) {
+        // Hitung selisih hari tambahan dari tanggal selesai lama ke tanggal selesai baru
+        const diffExtDays = Math.max(1, Math.round((newEnd - oldEnd) / (1000 * 60 * 60 * 24)));
+        const biayaPerpanjangan = selectedKeys.reduce((sum, key) => {
+            const lap = masterLaptop.find(l => l._firebaseKey === key);
+            const price = customMap[key] !== undefined ? (Number(customMap[key]) || 0) : (Number(lap?.harga_sewa) || 0);
+            const satuan = window.editSelectedLaptopRentalSettings?.[key]?.satuan_sewa || lap?.satuan_sewa || 'Hari';
+            return sum + price * rentalUnitMultiplier(diffExtDays, satuan);
+        }, 0);
+        const extLabel = `+${diffExtDays} Hari kalender`;
+        if (perpanjanganBox) perpanjanganBox.classList.remove('hidden');
+        if (perpanjanganDurasiEl) perpanjanganDurasiEl.innerText = extLabel;
+        if (perpanjanganInput && isUserInteraction) {
+            perpanjanganInput.value = window.formatCurrencyInput(String(biayaPerpanjangan));
+        }
+        if (totalInput && isUserInteraction) {
+            const finalTotal = (Number(baseCtx.baseTotalBiaya) || 0) + biayaPerpanjangan;
+            totalInput.value = window.formatCurrencyInput(String(finalTotal));
+        }
+    } else {
+        if (perpanjanganBox) perpanjanganBox.classList.add('hidden');
+        if (perpanjanganInput) perpanjanganInput.value = '';
+        if (totalInput && isUserInteraction && diffDays > 0) {
+            const newTotal = selectedKeys.reduce((sum, key) => {
+                const lap = masterLaptop.find(l => l._firebaseKey === key);
+                const price = customMap[key] !== undefined ? (Number(customMap[key]) || 0) : (Number(lap?.harga_sewa) || 0);
+                const satuan = window.editSelectedLaptopRentalSettings?.[key]?.satuan_sewa || lap?.satuan_sewa || 'Hari';
+                return sum + price * rentalUnitMultiplier(diffDays, satuan);
+            }, 0);
+            totalInput.value = window.formatCurrencyInput(String(newTotal));
+        } else if (totalInput && isUserInteraction) {
+            totalInput.value = '';
+        }
+    }
+};
+
+window.onEditBiayaPerpanjanganInput = function(inputEl) {
+    inputEl.value = window.formatCurrencyInput(inputEl.value);
+    const biayaPerpanjangan = Number(String(inputEl.value || '').replace(/\D/g, '')) || 0;
+    const baseCtx = window.editPenyewaanBaseContext || { baseTotalBiaya: 0 };
+    const totalInput = document.getElementById('edit-total_biaya');
+    if (totalInput) {
+        const finalTotal = (Number(baseCtx.baseTotalBiaya) || 0) + biayaPerpanjangan;
+        totalInput.value = window.formatCurrencyInput(String(finalTotal));
+    }
+};
 
 function renderTableHeader() {
     const head = document.getElementById('table-head');
@@ -47,7 +259,7 @@ function renderTableHeader() {
     let html = '<tr>';
     tableHeaders[window.currentTab].forEach(header => {
         const specialHeaders = [
-            'Kode', 'Kode Toko', 'Kode SKU', 'Harga Jual', 'Cabang', 'Masa Aktif', 'No. WhatsApp', 
+            'Kode', 'Kode Toko', 'Kode SKU', 'Harga Jual', 'Harga Aset', 'Harga Sewa', 'Total Sewa', 'Cabang', 'Masa Aktif', 'No. WhatsApp', 
             'Tanggal Invite', 'Tanggal Masuk', 'Tgl Selesai Cek', 'Tanggal Input', 'Tanggal', 
             'Spesifikasi Ringkas', 'Spesifikasi', 'Nama User', 'Serial Number (SN)', 'Pemulihan', 
             'No. Referensi', 'No. WA', 'Akun', 'Status Display', 'Stok', 'Kondisi',
@@ -281,10 +493,46 @@ function renderTable() {
                 const tglSelesai = item.tgl_selesai || '-';
                 rowHtml += `<td class="px-4 py-3 whitespace-nowrap"><span class="font-mono text-xs text-slate-700">${val} - ${tglSelesai}</span></td>`;
             } else if (key === 'total_unit' && window.currentTab === 'penyewaan') {
-                const totalUnitCount = item._linkedLaptopKeys ? item._linkedLaptopKeys.length : (item.unit ? item.unit.split('•').length - 1 : 0);
+                const totalUnitCount = Array.isArray(item._linkedLaptopKeys) && item._linkedLaptopKeys.length
+                    ? item._linkedLaptopKeys.length
+                    : (Array.isArray(item.unit_items) && item.unit_items.length ? item.unit_items.length : (String(item.unit || '').match(/\[SN:/g) || []).length);
                 rowHtml += `<td class="px-4 py-3 font-extrabold text-slate-800 text-center font-mono">${totalUnitCount} Unit</td>`;
             } else if ((key === 'biaya' || key === 'total_biaya' || key === 'harga_jual' || key === 'harga_modal' || key === 'display_harga_jual' || key === 'display_harga_modal' || key === 'total_bayar' || key === 'biaya_jasa') && window.currentTab !== 'list_laptop') {
                 rowHtml += `<td class="px-4 py-3 font-medium text-slate-900">Rp ${Number(val).toLocaleString('id-ID')}</td>`;
+            } else if (key === 'harga_aset' && window.currentTab === 'list_laptop') {
+                const cleanNominal = Number(String(val || '').replace(/\D/g, '')) || 0;
+                if (val !== '-' && val !== '' && cleanNominal > 0) {
+                    rowHtml += `<td class="px-4 py-3 font-medium text-slate-900 whitespace-nowrap">Rp ${cleanNominal.toLocaleString('id-ID')}</td>`;
+                } else {
+                    rowHtml += `<td class="px-4 py-3 text-xs text-slate-400 italic whitespace-nowrap">-</td>`;
+                }
+            } else if (key === 'harga_sewa' && window.currentTab === 'list_laptop') {
+                const cleanSewa = Number(String(val || '').replace(/\D/g, '')) || 0;
+                const satuanSewa = item.satuan_sewa || 'Hari';
+                if (val !== '-' && val !== '' && cleanSewa > 0) {
+                    rowHtml += `<td class="px-4 py-3 font-medium text-cyan-700 whitespace-nowrap">Rp ${cleanSewa.toLocaleString('id-ID')} <span class="text-[11px] text-slate-400">/ ${escapeHtml(satuanSewa)}</span></td>`;
+                } else {
+                    rowHtml += `<td class="px-4 py-3 text-xs text-slate-400 italic whitespace-nowrap">-</td>`;
+                }
+            } else if (key === 'jumlah_transaksi' && window.currentTab === 'list_laptop') {
+                const unitRentals = getUnitRentalTransactions(item);
+                const count = unitRentals.length;
+                if (count > 0) {
+                    rowHtml += `
+                        <td class="px-4 py-3 whitespace-nowrap">
+                            <button type="button" onclick="window.openUnitRentalHistoryModal('${item._firebaseKey}')" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-extrabold bg-cyan-50 text-cyan-700 border border-cyan-200 hover:bg-cyan-100 transition cursor-pointer" title="Klik untuk melihat riwayat transaksi unit ini">
+                                <i class="fa-solid fa-repeat text-[10px]"></i>
+                                <span>${count}x</span>
+                            </button>
+                        </td>
+                    `;
+                } else {
+                    rowHtml += `
+                        <td class="px-4 py-3 whitespace-nowrap">
+                            <span class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-slate-100 text-slate-400 border border-slate-200">0x</span>
+                        </td>
+                    `;
+                }
             } else if (key === 'akun' && window.currentTab === 'list_office') {
                 rowHtml += `<td class="px-4 py-3 whitespace-nowrap"><span class="font-medium text-slate-800">${val}</span></td>`;
             } else if (key === 'no_wa' && (window.currentTab === 'services' || window.currentTab === 'penyewaan' || window.currentTab === 'log_penjualan')) {
@@ -1274,6 +1522,24 @@ function openEditModal(firebaseKey) {
                     <option value="Hilang" ${targetItem.status === 'Hilang' ? 'selected' : ''}>Hilang / Disesuaikan</option>
                 </select>
             </div>
+            <div class="md:col-span-2 grid grid-cols-1 md:grid-cols-3 gap-3 min-w-0">
+                <div class="min-w-0">
+                    <label class="block text-xs font-semibold text-slate-500 mb-1">Harga Aset / Unit (Rp)</label>
+                    <input type="text" id="edit-harga_aset" value="${targetItem.harga_aset && Number(targetItem.harga_aset) > 0 ? window.formatCurrencyInput(String(targetItem.harga_aset)) : ''}" oninput="this.value = window.formatCurrencyInput(this.value)" placeholder="Contoh: 3.500.000" class="w-full min-w-0 border p-2 text-sm rounded-lg">
+                </div>
+                <div class="min-w-0">
+                    <label class="block text-xs font-semibold text-slate-500 mb-1">Harga Sewa Default (Rp)</label>
+                    <input type="text" id="edit-harga_sewa" value="${targetItem.harga_sewa && Number(targetItem.harga_sewa) > 0 ? window.formatCurrencyInput(String(targetItem.harga_sewa)) : ''}" oninput="this.value = window.formatCurrencyInput(this.value)" placeholder="Contoh: 150.000" class="w-full min-w-0 border p-2 text-sm rounded-lg">
+                </div>
+                <div class="min-w-0">
+                    <label class="block text-xs font-semibold text-slate-500 mb-1">Satuan Tarif Sewa</label>
+                    <select id="edit-satuan_sewa" class="w-full min-w-0 border p-2 text-sm rounded-lg bg-white">
+                        <option value="Hari" ${(targetItem.satuan_sewa || 'Hari') === 'Hari' ? 'selected' : ''}>Per Hari</option>
+                        <option value="Bulan" ${targetItem.satuan_sewa === 'Bulan' ? 'selected' : ''}>Per Bulan</option>
+                        <option value="Tahun" ${targetItem.satuan_sewa === 'Tahun' ? 'selected' : ''}>Per Tahun</option>
+                    </select>
+                </div>
+            </div>
             <div class="md:col-span-2">
                 <label class="block text-xs font-semibold text-slate-500 mb-1">Spesifikasi Unit (Ketik Manual / Baris Baru)</label>
                 <textarea id="edit-spek" rows="4" required class="w-full border p-2 text-sm rounded-lg font-mono focus:outline-none focus:ring-2 focus:ring-cyan-500">${targetItem.spek || ''}</textarea>
@@ -1335,19 +1601,75 @@ function openEditModal(firebaseKey) {
         `;
     } else if (window.currentTab === 'penyewaan') {
         window.editSelectedLaptopKeys = targetItem._linkedLaptopKeys ? [...targetItem._linkedLaptopKeys] : [];
+        window.editSelectedLaptopCustomPrices = {};
+        window.editSelectedLaptopRentalSettings = {};
+
+        const masterLaptop = window.globalDataCloud['list_laptop'] || [];
+        if (Array.isArray(targetItem.unit_items)) {
+            targetItem.unit_items.forEach(it => {
+                if (it && it.key) {
+                    window.editSelectedLaptopCustomPrices[it.key] = Number(it.harga_satuan) || 0;
+                    window.editSelectedLaptopRentalSettings[it.key] = { satuan_sewa: it.satuan_sewa || targetItem.paket_sewa || 'Hari' };
+                }
+            });
+        } else {
+            window.editSelectedLaptopKeys.forEach(key => {
+                const lap = masterLaptop.find(l => l._firebaseKey === key);
+                if (lap) {
+                    window.editSelectedLaptopCustomPrices[key] = Number(lap.harga_sewa) || 0;
+                }
+            });
+        }
+        if (window.editSelectedLaptopKeys.length === 0 && targetItem.unit) {
+            window.editSelectedLaptopKeys = masterLaptop.filter(lap => lap.sn && String(targetItem.unit).toLowerCase().includes(`[sn: ${String(lap.sn).toLowerCase()}]`)).map(lap => lap._firebaseKey);
+        }
+        window.editSelectedLaptopKeys.forEach(key => {
+            const lap = masterLaptop.find(l => l._firebaseKey === key);
+            if (window.editSelectedLaptopCustomPrices[key] === undefined) window.editSelectedLaptopCustomPrices[key] = Number(lap?.harga_sewa) || 0;
+            if (!window.editSelectedLaptopRentalSettings[key]) window.editSelectedLaptopRentalSettings[key] = { satuan_sewa: lap?.satuan_sewa || targetItem.paket_sewa || 'Hari' };
+        });
+
+        window.editPenyewaanBaseContext = {
+            oldTglSelesai: targetItem.tgl_selesai || '',
+            baseTotalBiaya: Number(String(targetItem.total_biaya || '0').replace(/\D/g, '')) || 0
+        };
+
+        const riwayatExt = Array.isArray(targetItem.riwayat_perpanjangan) ? targetItem.riwayat_perpanjangan : [];
+        const riwayatExtHtml = riwayatExt.length > 0
+            ? `<div class="bg-purple-50/70 border border-purple-200 rounded-lg p-2.5 text-[11px] space-y-1">
+                    <span class="font-bold text-purple-800 block"><i class="fa-solid fa-clock-rotate-left mr-1"></i> Riwayat Perpanjangan (${riwayatExt.length}x):</span>
+                    ${riwayatExt.map((ext, i) => `
+                        <div class="text-purple-700 font-mono">• #${i + 1} (${escapeHtml(ext.tanggal_proses || '-')}): ${escapeHtml(ext.dari_tgl || '-')} ➔ ${escapeHtml(ext.sampai_tgl || '-')} (+Rp ${Number(ext.biaya_perpanjangan || 0).toLocaleString('id-ID')})</div>
+                    `).join('')}
+               </div>`
+            : '';
 
         fieldsContainer.innerHTML = `
             ${cabangEditHtml}
-            <div><label class="block text-xs font-semibold text-slate-500 mb-1">Nama Penyewa</label><input type="text" id="edit-penyewa" value="${targetItem.penyewa || ''}" required class="w-full border p-2 text-sm rounded-lg"></div>
-            <div><label class="block text-xs font-semibold text-slate-500 mb-1">No. WhatsApp</label><input type="tel" id="edit-no_wa" pattern="[0-9]*" oninput="this.value = this.value.replace(/[^0-9]/g, '')" value="${targetItem.no_wa || ''}" required class="w-full border p-2 text-sm rounded-lg"></div>
+            <div><label class="block text-xs font-semibold text-slate-500 mb-1">Nama Penyewa</label><input type="text" id="edit-penyewa" value="${escapeHtml(targetItem.penyewa || '')}" required class="w-full border p-2 text-sm rounded-lg"></div>
+            <div><label class="block text-xs font-semibold text-slate-500 mb-1">No. WhatsApp</label><input type="tel" id="edit-no_wa" pattern="[0-9]*" oninput="this.value = this.value.replace(/[^0-9]/g, '')" value="${escapeHtml(targetItem.no_wa || '')}" required class="w-full border p-2 text-sm rounded-lg"></div>
             <div class="grid grid-cols-2 gap-2">
-                <div><label class="block text-xs font-semibold text-slate-500 mb-1">Tanggal Mulai</label><input type="date" id="edit-tgl_mulai" value="${targetItem.tgl_mulai || ''}" required class="w-full border p-2 text-sm rounded-lg"></div>
-                <div><label class="block text-xs font-semibold text-slate-500 mb-1">Tanggal Selesai</label><input type="date" id="edit-tgl_selesai" value="${targetItem.tgl_selesai || ''}" required class="w-full border p-2 text-sm rounded-lg"></div>
+                <div><label class="block text-xs font-semibold text-slate-500 mb-1">Tanggal Mulai</label><input type="date" id="edit-tgl_mulai" value="${targetItem.tgl_mulai || ''}" onchange="window.onEditPenyewaanDateOrUnitChange(true)" required class="w-full border p-2 text-sm rounded-lg"></div>
+                <div><label class="block text-xs font-semibold text-slate-500 mb-1">Tanggal Selesai</label><input type="date" id="edit-tgl_selesai" value="${targetItem.tgl_selesai || ''}" onchange="window.onEditPenyewaanDateOrUnitChange(true)" required class="w-full border p-2 text-sm rounded-lg"></div>
             </div>
-            
+            <!-- Kotak Input Harga Sewa Perpanjangan (Otomatis muncul saat Tgl Selesai dimajukan) -->
+            <div id="edit-perpanjangan-container" class="hidden md:col-span-2 bg-purple-50 border border-purple-300 rounded-xl p-3 space-y-2">
+                <div class="flex items-center justify-between">
+                    <span class="text-xs font-extrabold text-purple-900"><i class="fa-solid fa-calendar-plus mr-1"></i> Terdeteksi Perpanjangan Sewa</span>
+                    <span id="edit-perpanjangan-durasi-info" class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-purple-200 text-purple-900">+0 Hari</span>
+                </div>
+                <div>
+                    <label class="block text-[11px] font-bold text-purple-800 mb-1">Harga Sewa Perpanjangan (Rp)</label>
+                    <input type="text" id="edit-biaya-perpanjangan" oninput="window.onEditBiayaPerpanjanganInput(this)" placeholder="0" class="w-full border border-purple-300 bg-white p-2 text-sm font-bold text-purple-900 rounded-lg focus:ring-2 focus:ring-purple-500 focus:outline-none">
+                    <p class="text-[10px] text-purple-700 mt-1">*Otomatis dihitung dari tambahan durasi dan langsung ditambahkan ke Total Biaya di bawah (bisa diedit manual).</p>
+                </div>
+            </div>
+
+            ${riwayatExtHtml}
+
             <div class="md:col-span-2 space-y-1.5 border-t border-slate-200 pt-3 mt-1">
                 <div class="flex justify-between items-center">
-                    <label class="block text-xs font-semibold text-slate-500">Edit Unit Laptop (Bisa Centang Banyak)</label>
+                    <label class="block text-xs font-semibold text-slate-500">Edit Unit & Harga Sewa Custom (Bisa Centang Banyak)</label>
                     <span id="edit-laptop-count-badge" class="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-cyan-100 text-cyan-800">
                         ${window.editSelectedLaptopKeys ? window.editSelectedLaptopKeys.length : 0} Unit Terpilih
                     </span>
@@ -1356,22 +1678,30 @@ function openEditModal(firebaseKey) {
                     <i class="fa-solid fa-magnifying-glass absolute left-3 top-2.5 text-gray-400 text-xs"></i>
                     <input type="text" id="search-edit-laptop" oninput="window.populateEditLaptopCheckboxes()" placeholder="Ketik Merk, Tipe, SN, atau Kode Toko..." class="w-full pl-8 pr-4 py-1.5 border border-gray-300 rounded-lg text-xs focus:ring-1 focus:ring-cyan-500 focus:outline-none bg-slate-50">
                 </div>
-                <div id="edit-checkbox-laptop-container" class="border border-gray-300 rounded-xl p-2 max-h-40 overflow-y-auto bg-white space-y-1.5 custom-table-scrollbar">
+                <div id="edit-checkbox-laptop-container" class="border border-gray-300 rounded-xl p-2 max-h-52 overflow-y-auto bg-white space-y-1.5 custom-table-scrollbar">
                     <span class="text-xs text-gray-400 italic block py-2 text-center">Memuat list laptop...</span>
                 </div>
             </div>
 
-            <div><label class="block text-xs font-semibold text-slate-500 mb-1">Total Biaya (Rp)</label><input type="text" id="edit-total_biaya" value="${window.formatCurrencyInput(String(targetItem.total_biaya || ''))}" oninput="this.value = window.formatCurrencyInput(this.value)" required class="w-full border p-2 text-sm rounded-lg"></div>
+            <div>
+                <label class="block text-xs font-semibold text-slate-500 mb-1">Total Biaya (Rp)</label>
+                <input type="text" id="edit-total_biaya" value="${window.formatCurrencyInput(String(targetItem.total_biaya || ''))}" oninput="this.value = window.formatCurrencyInput(this.value)" required class="w-full border p-2 text-sm rounded-lg">
+            </div>
             <div>
                 <label class="block text-xs font-semibold text-slate-500 mb-1">Status Sewa</label>
-                <select id="edit-status" class="w-full border p-2 text-sm rounded-lg">
+                <select id="edit-status" onchange="window.onEditPenyewaanDateOrUnitChange(true)" class="w-full border p-2 text-sm rounded-lg">
                     <option value="Proses" ${targetItem.status === 'Proses' || targetItem.status === 'Perpanjangan' ? 'selected' : ''}>Proses</option>
+                    <option value="Selesai" ${targetItem.status === 'Selesai' ? 'selected' : ''}>Selesai</option>
                     <option value="Dibatalkan" ${targetItem.status === 'Dibatalkan' ? 'selected' : ''}>Dibatalkan</option>
                 </select>
             </div>
         `;
         
-        setTimeout(() => { populateEditLaptopCheckboxes(); }, 50);
+        setTimeout(() => { 
+            populateEditLaptopCheckboxes(); 
+            window.onEditPenyewaanDateOrUnitChange(false);
+        }, 50);
+
     } else if (window.currentTab === 'list_office') {
         fieldsContainer.innerHTML = `
             <div><label class="block text-xs font-semibold text-slate-500 mb-1">Tanggal Invite</label><input type="date" id="edit-tanggal" value="${formatDateForInput(targetItem.tanggal)}" required class="w-full border p-2 text-sm rounded-lg"></div>
@@ -1532,6 +1862,22 @@ function openEditModal(firebaseKey) {
         `;
     }
 
+    const editModalPanel = document.getElementById('edit-modal-panel');
+    if (window.currentTab === 'list_laptop') {
+        if (editModalPanel) {
+            editModalPanel.classList.remove('max-w-lg');
+            editModalPanel.classList.add('max-w-3xl');
+        }
+        fieldsContainer.className = 'grid grid-cols-1 md:grid-cols-2 gap-4 flex-1 min-h-0 overflow-y-auto pr-1';
+        Array.from(fieldsContainer.children).forEach(field => field.classList.add('min-w-0'));
+    } else {
+        if (editModalPanel) {
+            editModalPanel.classList.remove('max-w-3xl');
+            editModalPanel.classList.add('max-w-lg');
+        }
+        fieldsContainer.className = 'grid grid-cols-1 gap-4 flex-1 min-h-0 overflow-y-auto pr-1';
+    }
+
     if (window.userBranch) {
         const editCabang = document.getElementById('edit-cabang');
         if (editCabang) {
@@ -1633,13 +1979,17 @@ function populateLaptopCheckboxes() {
     if (branchSelect && !branchSelect.dataset.listenerAttached) {
         branchSelect.dataset.listenerAttached = 'true';
         branchSelect.addEventListener('change', () => {
+            window.selectedLaptopKeys = [];
+            window.selectedLaptopCustomPrices = {};
+            window.selectedLaptopRentalSettings = {};
             populateLaptopCheckboxes();
+            if (window.recalculatePenyewaanTotal) window.recalculatePenyewaanTotal();
         });
     }
 
     const masterLaptop = window.globalDataCloud['list_laptop'] || [];
     if(masterLaptop.length === 0) {
-        container.innerHTML = `<span class="text-xs text-gray-400 italic">Tidak ada laptop di gudang (Isi di menu Laptop Penyewaan)</span>`;
+        container.innerHTML = `<span class="text-xs text-gray-400 italic">Tidak ada unit di gudang (Isi di menu Unit Penyewaan)</span>`;
         return;
     }
 
@@ -1648,7 +1998,6 @@ function populateLaptopCheckboxes() {
 
     const filteredLaptop = masterLaptop.filter(lap => {
         if (selectedBranch && lap.cabang !== selectedBranch) return false;
-
         if (lap.status !== 'Tersedia') return false;
 
         const brand = (lap.merk || '').toLowerCase();
@@ -1660,37 +2009,67 @@ function populateLaptopCheckboxes() {
     });
 
     if(filteredLaptop.length === 0) {
-        container.innerHTML = `<span class="text-xs text-gray-400 italic block py-2 text-center">Tidak ada unit laptop yang tersedia (Ready) pada cabang ini.</span>`;
+        container.innerHTML = `<span class="text-xs text-gray-400 italic block py-2 text-center">Tidak ada unit yang tersedia (Ready) pada cabang ini.</span>`;
         return;
     }
+
+    const customMap = window.selectedLaptopCustomPrices || {};
+    const rentalSettings = window.selectedLaptopRentalSettings || {};
 
     let html = '';
     filteredLaptop.forEach((lap) => {
         const snText = lap.sn ? lap.sn : 'Tanpa SN'; 
         const kdTokoText = lap.kode_toko ? lap.kode_toko : '-';
         const jenisIcon = (lap.jenis_unit === 'Printer') ? '🖨️' : '💻';
+        const defaultHarga = Number(lap.harga_sewa) || 0;
+        const satuanDefault = lap.satuan_sewa || 'Hari';
         const infoText = `• [${lap.jenis_unit || 'Laptop'}] ${lap.merk} ${lap.tipe} [SN: ${snText}] [Kode: ${kdTokoText}]`;
-        const isChecked = window.selectedLaptopKeys.includes(lap._firebaseKey) ? 'checked' : '';
+        const isChecked = window.selectedLaptopKeys.includes(lap._firebaseKey);
+        const currentPrice = customMap[lap._firebaseKey] !== undefined ? customMap[lap._firebaseKey] : defaultHarga;
         
         html += `
-            <label class="flex items-start space-x-3 p-1.5 hover:bg-slate-50 rounded-lg transition text-sm cursor-pointer">
-                <input type="checkbox" 
-                       name="selected_laptops" 
-                       value="${infoText}" 
-                       data-key="${lap._firebaseKey}" 
-                       ${isChecked}
-                       onchange="window.syncCheckboxState(this)"
-                       class="mt-1 rounded text-cyan-600 focus:ring-cyan-500 focus:outline-none border-gray-300">
-                <div>
-                    <span class="font-semibold text-slate-800">${jenisIcon} ${lap.merk} ${lap.tipe}</span> 
-                    <span class="text-xs font-mono bg-slate-100 text-slate-600 px-1.5 py-0.2 rounded font-bold ml-1">${kdTokoText}</span>
-                    <span class="block text-xs text-gray-500">SN: <span class="font-mono text-cyan-600 font-medium">${snText}</span> | ${lap.spek ? lap.spek.replace(/\n/g, ' / ') : ''}</span>
-                    ${lap.catatan ? `<span class="block text-[11px] text-amber-600 font-medium italic">Catatan: ${lap.catatan}</span>` : ''}
-                </div>
-            </label>
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-2 ${isChecked ? 'bg-cyan-50/40 border border-cyan-300' : 'hover:bg-slate-50 border border-transparent'} rounded-lg transition text-sm">
+                <label class="flex items-start space-x-3 cursor-pointer flex-1">
+                    <input type="checkbox" 
+                           name="selected_laptops" 
+                           value="${escapeHtml(infoText)}" 
+                           data-key="${lap._firebaseKey}" 
+                           ${isChecked ? 'checked' : ''}
+                           onchange="window.syncCheckboxState(this)"
+                           class="mt-1 rounded text-cyan-600 focus:ring-cyan-500 focus:outline-none border-gray-300">
+                    <div>
+                        <span class="font-semibold text-slate-800">${jenisIcon} ${escapeHtml(lap.merk)} ${escapeHtml(lap.tipe)}</span> 
+                        <span class="text-xs font-mono bg-slate-100 text-slate-600 px-1.5 py-0.2 rounded font-bold ml-1">${escapeHtml(kdTokoText)}</span>
+                        <span class="block text-xs text-gray-500">SN: <span class="font-mono text-cyan-600 font-medium">${escapeHtml(snText)}</span> | ${lap.spek ? escapeHtml(lap.spek.replace(/\n/g, ' / ')) : ''}</span>
+                        <span class="block text-[11px] text-emerald-700 font-semibold">Default Sewa: Rp ${defaultHarga.toLocaleString('id-ID')} / ${escapeHtml(satuanDefault)}</span>
+                        ${lap.catatan ? `<span class="block text-[11px] text-amber-600 font-medium italic">Catatan: ${escapeHtml(lap.catatan)}</span>` : ''}
+                    </div>
+                </label>
+                ${isChecked ? `
+                    <div class="pl-7 sm:pl-0 shrink-0 space-y-1 text-right">
+                        <label class="block text-[10px] font-bold text-slate-500 uppercase">Satuan dan Tarif Unit</label>
+                        <select id="unit-satuan-${lap._firebaseKey}" onchange="window.updateSelectedLaptopRentalUnit('${lap._firebaseKey}', this)" class="w-28 border border-gray-300 rounded p-1 text-xs bg-white">
+                            <option value="Hari" ${(rentalSettings[lap._firebaseKey]?.satuan_sewa || satuanDefault) === 'Hari' ? 'selected' : ''}>Per Hari</option>
+                            <option value="Bulan" ${(rentalSettings[lap._firebaseKey]?.satuan_sewa || satuanDefault) === 'Bulan' ? 'selected' : ''}>Per Bulan</option>
+                            <option value="Tahun" ${(rentalSettings[lap._firebaseKey]?.satuan_sewa || satuanDefault) === 'Tahun' ? 'selected' : ''}>Per Tahun</option>
+                        </select>
+                        <div class="flex items-center gap-1 justify-end">
+                            <span class="text-xs font-bold text-slate-400">Rp</span>
+                            <input type="text" 
+                                   value="${currentPrice > 0 ? window.formatCurrencyInput(String(currentPrice)) : ''}" 
+                                   placeholder="0"
+                                   oninput="window.updateSelectedLaptopCustomPrice('${lap._firebaseKey}', this)"
+                                   class="w-28 border border-cyan-400 rounded-lg p-1.5 text-xs font-bold text-right text-slate-800 bg-white focus:ring-1 focus:ring-cyan-500 focus:outline-none">
+                        </div>
+                        <span id="unit-duration-${lap._firebaseKey}" class="block text-[10px] text-slate-500">Isi tanggal sewa</span>
+                        <span id="unit-subtotal-${lap._firebaseKey}" class="block text-[10px] font-bold text-cyan-700 font-mono">Subtotal: Rp 0</span>
+                    </div>
+                ` : ''}
+            </div>
         `;
     });
     container.innerHTML = html;
+    if (window.recalculatePenyewaanTotal) window.recalculatePenyewaanTotal();
 }
 
 function populateEditLaptopCheckboxes() {
@@ -1714,36 +2093,64 @@ function populateEditLaptopCheckboxes() {
     });
 
     if(filteredLaptop.length === 0) {
-        container.innerHTML = `<span class="text-xs text-gray-400 italic block py-2 text-center">Unit laptop tidak ditemukan pada cabang ini.</span>`;
+        container.innerHTML = `<span class="text-xs text-gray-400 italic block py-2 text-center">Unit laptop/printer tidak ditemukan pada cabang ini.</span>`;
         return;
     }
+
+    const customMap = window.editSelectedLaptopCustomPrices || {};
+    const rentalSettings = window.editSelectedLaptopRentalSettings || {};
 
     let html = '';
     filteredLaptop.forEach((lap) => {
         const isMine = window.editSelectedLaptopKeys.includes(lap._firebaseKey);
         const isDisabled = lap.status !== 'Tersedia' && !isMine;
-        const isChecked = isMine ? 'checked' : '';
+        const isChecked = isMine;
         
         const snText = lap.sn ? lap.sn : 'Tanpa SN';
         const kdTokoText = lap.kode_toko ? lap.kode_toko : '-';
+        const jenisIcon = (lap.jenis_unit === 'Printer') ? '🖨️' : '💻';
+        const defaultHarga = Number(lap.harga_sewa) || 0;
+        const currentPrice = customMap[lap._firebaseKey] !== undefined ? customMap[lap._firebaseKey] : defaultHarga;
         const infoText = `${lap.merk} ${lap.tipe} [SN: ${snText}]`;
         
         html += `
-            <label class="flex items-start space-x-3 p-1.5 hover:bg-slate-50 rounded-lg transition text-sm ${isDisabled ? 'text-gray-400 bg-gray-50' : 'cursor-pointer'}">
-                <input type="checkbox" 
-                       value="${infoText}" 
-                       data-key="${lap._firebaseKey}" 
-                       ${isDisabled ? 'disabled' : ''} 
-                       ${isChecked}
-                       onchange="window.syncEditCheckboxState(this)"
-                       class="mt-1 rounded text-cyan-600 focus:ring-cyan-500 focus:outline-none border-gray-300 disabled:bg-gray-200">
-                <div>
-                    <span class="font-semibold text-slate-800">${lap.merk} ${lap.tipe}</span> 
-                    <span class="text-[10px] font-mono bg-slate-100 text-slate-600 px-1 py-0.5 rounded font-bold ml-1">${kdTokoText}</span>
-                    <span class="block text-[10px] text-gray-500">SN: <span class="font-mono text-cyan-600 font-medium">${snText}</span></span>
-                    ${isDisabled ? `<span class="text-[10px] bg-rose-100 text-rose-800 px-1.5 py-0.2 rounded font-semibold mt-0.5 inline-block">${lap.status}</span>` : ''}
-                </div>
-            </label>
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-2 rounded-lg transition text-sm ${isDisabled ? 'text-gray-400 bg-gray-50' : (isChecked ? 'bg-cyan-50/40 border border-cyan-300' : 'hover:bg-slate-50')}">
+                <label class="flex items-start space-x-3 flex-1 ${isDisabled ? '' : 'cursor-pointer'}">
+                    <input type="checkbox" 
+                           value="${escapeHtml(infoText)}" 
+                           data-key="${lap._firebaseKey}" 
+                           ${isDisabled ? 'disabled' : ''} 
+                           ${isChecked ? 'checked' : ''}
+                           onchange="window.syncEditCheckboxState(this)"
+                           class="mt-1 rounded text-cyan-600 focus:ring-cyan-500 focus:outline-none border-gray-300 disabled:bg-gray-200">
+                    <div>
+                        <span class="font-semibold text-slate-800">${jenisIcon} ${escapeHtml(lap.merk)} ${escapeHtml(lap.tipe)}</span> 
+                        <span class="text-[10px] font-mono bg-slate-100 text-slate-600 px-1 py-0.5 rounded font-bold ml-1">${escapeHtml(kdTokoText)}</span>
+                        <span class="block text-[10px] text-gray-500">SN: <span class="font-mono text-cyan-600 font-medium">${escapeHtml(snText)}</span></span>
+                        ${isDisabled ? `<span class="text-[10px] bg-rose-100 text-rose-800 px-1.5 py-0.2 rounded font-semibold mt-0.5 inline-block">${escapeHtml(lap.status)}</span>` : ''}
+                    </div>
+                </label>
+                ${isChecked && !isDisabled ? `
+                    <div class="pl-7 sm:pl-0 shrink-0 space-y-0.5 text-right">
+                        <label class="block text-[9px] font-bold text-slate-500 uppercase">Satuan dan Tarif Unit</label>
+                        <select id="edit-unit-satuan-${lap._firebaseKey}" onchange="window.updateEditSelectedLaptopRentalUnit('${lap._firebaseKey}', this)" class="w-24 border border-gray-300 rounded p-1 text-[10px] bg-white">
+                            <option value="Hari" ${(rentalSettings[lap._firebaseKey]?.satuan_sewa || lap.satuan_sewa || 'Hari') === 'Hari' ? 'selected' : ''}>Per Hari</option>
+                            <option value="Bulan" ${(rentalSettings[lap._firebaseKey]?.satuan_sewa || lap.satuan_sewa || 'Hari') === 'Bulan' ? 'selected' : ''}>Per Bulan</option>
+                            <option value="Tahun" ${(rentalSettings[lap._firebaseKey]?.satuan_sewa || lap.satuan_sewa || 'Hari') === 'Tahun' ? 'selected' : ''}>Per Tahun</option>
+                        </select>
+                        <div class="flex items-center gap-1 justify-end">
+                            <span class="text-[11px] font-bold text-slate-400">Rp</span>
+                            <input type="text" 
+                                   value="${currentPrice > 0 ? window.formatCurrencyInput(String(currentPrice)) : ''}" 
+                                   placeholder="0"
+                                   oninput="window.updateEditSelectedLaptopCustomPrice('${lap._firebaseKey}', this)"
+                                   class="w-24 border border-cyan-400 rounded-lg p-1 text-xs font-bold text-right text-slate-800 bg-white focus:ring-1 focus:ring-cyan-500 focus:outline-none">
+                        </div>
+                        <span id="edit-unit-duration-${lap._firebaseKey}" class="block text-[10px] text-slate-500">Isi tanggal sewa</span>
+                        <span id="edit-unit-subtotal-${lap._firebaseKey}" class="block text-[10px] font-bold text-cyan-700 font-mono">Subtotal: Rp 0</span>
+                    </div>
+                ` : ''}
+            </div>
         `;
     });
     container.innerHTML = html;
@@ -1751,31 +2158,49 @@ function populateEditLaptopCheckboxes() {
 
 function syncCheckboxState(cb) {
     const laptopKey = cb.getAttribute('data-key');
+    if (!window.selectedLaptopCustomPrices) window.selectedLaptopCustomPrices = {};
+
     if (cb.checked) {
         if (!window.selectedLaptopKeys.includes(laptopKey)) {
             window.selectedLaptopKeys.push(laptopKey);
         }
+        if (window.selectedLaptopCustomPrices[laptopKey] === undefined) {
+            const lap = (window.globalDataCloud['list_laptop'] || []).find(l => l._firebaseKey === laptopKey);
+            window.selectedLaptopCustomPrices[laptopKey] = Number(lap?.harga_sewa) || 0;
+        }
     } else {
         window.selectedLaptopKeys = window.selectedLaptopKeys.filter(key => key !== laptopKey);
+        delete window.selectedLaptopCustomPrices[laptopKey];
+        if (window.selectedLaptopRentalSettings) delete window.selectedLaptopRentalSettings[laptopKey];
     }
+    populateLaptopCheckboxes();
 }
 
 function syncEditCheckboxState(cb) {
     const laptopKey = cb.getAttribute('data-key');
     if (!window.editSelectedLaptopKeys) window.editSelectedLaptopKeys = [];
+    if (!window.editSelectedLaptopCustomPrices) window.editSelectedLaptopCustomPrices = {};
     
     if (cb.checked) {
         if (!window.editSelectedLaptopKeys.includes(laptopKey)) {
             window.editSelectedLaptopKeys.push(laptopKey);
         }
+        if (window.editSelectedLaptopCustomPrices[laptopKey] === undefined) {
+            const lap = (window.globalDataCloud['list_laptop'] || []).find(l => l._firebaseKey === laptopKey);
+            window.editSelectedLaptopCustomPrices[laptopKey] = Number(lap?.harga_sewa) || 0;
+        }
     } else {
         window.editSelectedLaptopKeys = window.editSelectedLaptopKeys.filter(key => key !== laptopKey);
+        delete window.editSelectedLaptopCustomPrices[laptopKey];
+        if (window.editSelectedLaptopRentalSettings) delete window.editSelectedLaptopRentalSettings[laptopKey];
     }
 
     const badge = document.getElementById('edit-laptop-count-badge');
     if (badge) {
         badge.innerText = `${window.editSelectedLaptopKeys.length} Unit Terpilih`;
     }
+    populateEditLaptopCheckboxes();
+    window.onEditPenyewaanDateOrUnitChange(true);
 }
 
 function markAsSelesai(firebaseKey) {
@@ -1788,14 +2213,9 @@ function markAsSelesai(firebaseKey) {
     if(confirm("Apakah unit laptop sudah dikembalikan dan transaksi selesai?")) {
         const sewaItem = (window.globalDataCloud['penyewaan'] || []).find(item => item._firebaseKey === firebaseKey);
         if (sewaItem) {
-            if (sewaItem._linkedLaptopKeys) {
-                sewaItem._linkedLaptopKeys.forEach(laptopKey => {
-                    const laptopStatusRef = ref(db, `list_laptop/${laptopKey}`);
-                    update(laptopStatusRef, { status: "Tersedia" });
-                });
-            }
-            const sewaStatusRef = ref(db, `penyewaan/${firebaseKey}`);
-            update(sewaStatusRef, { status: "Selesai" }).then(() => {
+            const finishUpdates = { [`penyewaan/${firebaseKey}/status`]: 'Selesai' };
+            getRentalLinkedKeys(sewaItem).forEach(laptopKey => { finishUpdates[`list_laptop/${laptopKey}/status`] = 'Tersedia'; });
+            update(ref(db), finishUpdates).then(() => {
                 if (window.logActivity) window.logActivity('Ubah', 'penyewaan', `Menyelesaikan pengembalian sewa unit ID #${sewaItem.id} atas nama ${sewaItem.penyewa}.`);
                 if (window.showToast) window.showToast("Status penyewaan diubah menjadi Selesai!");
             });
@@ -1820,20 +2240,24 @@ function deleteRow(firebaseKey) {
     if (!targetItem) return;
 
     if(confirm(confirmationMessage)) {
+        const targetRowRef = ref(db, `${window.currentTab}/${firebaseKey}`);
+        let deletePromise;
         if (window.currentTab === 'penyewaan') {
             const sewaItem = (window.globalDataCloud['penyewaan'] || []).find(item => item._firebaseKey === firebaseKey);
-            if (sewaItem && sewaItem._linkedLaptopKeys && sewaItem.status !== 'Selesai') {
-                sewaItem._linkedLaptopKeys.forEach(laptopKey => {
-                    const laptopStatusRef = ref(db, `list_laptop/${laptopKey}`);
-                    update(laptopStatusRef, { status: "Tersedia" });
+            const deleteUpdates = { [`penyewaan/${firebaseKey}`]: null };
+            if (sewaItem && sewaItem.status !== 'Selesai') {
+                getRentalLinkedKeys(sewaItem).forEach(laptopKey => {
+                    deleteUpdates[`list_laptop/${laptopKey}/status`] = 'Tersedia';
                 });
             }
+            deletePromise = update(ref(db), deleteUpdates);
+        } else {
+            deletePromise = remove(targetRowRef);
         }
         
         let targetLogDesc = targetItem?.pelanggan || targetItem?.penyewa || targetItem?.klien || targetItem?.merk || targetItem?.nama_user || targetItem?.name || targetItem?.nama_barang || '-';
         
-        const targetRowRef = ref(db, `${window.currentTab}/${firebaseKey}`);
-        remove(targetRowRef)
+        deletePromise
             .then(() => {
                 if (window.reindexSequentialIdsForTab) {
                     return window.reindexSequentialIdsForTab(window.currentTab, firebaseKey);
@@ -2980,6 +3404,71 @@ window.executeSendWhatsApp = function() {
     }
 
     window.closeWhatsAppModal();
+};
+
+window.openUnitRentalHistoryModal = function(unitKey) {
+    const unitItem = (window.globalDataCloud['list_laptop'] || []).find(u => u._firebaseKey === unitKey);
+    if (!unitItem) return;
+
+    const rentals = getUnitRentalTransactions(unitItem);
+
+    let modal = document.getElementById('unit-rental-history-modal');
+    if (!modal) {
+        const div = document.createElement('div');
+        div.innerHTML = `
+            <div id="unit-rental-history-modal" class="hidden fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 z-50">
+                <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-xl w-full overflow-hidden">
+                    <header class="bg-slate-900 text-white p-4 flex justify-between items-center px-5">
+                        <div>
+                            <h3 class="font-bold text-sm flex items-center gap-2">
+                                <i class="fa-solid fa-clock-rotate-left text-cyan-400"></i>
+                                <span id="urh-title">Riwayat Penyewaan Unit</span>
+                            </h3>
+                            <p id="urh-subtitle" class="text-[11px] text-slate-400 mt-0.5"></p>
+                        </div>
+                        <button type="button" onclick="document.getElementById('unit-rental-history-modal').classList.add('hidden')" class="text-slate-400 hover:text-white p-1">
+                            <i class="fa-solid fa-xmark text-lg"></i>
+                        </button>
+                    </header>
+                    <div id="urh-body" class="p-4 bg-slate-50 max-h-[65vh] overflow-y-auto space-y-2.5 custom-table-scrollbar"></div>
+                </div>
+            </div>
+        `;
+        document.body.appendChild(div.firstElementChild);
+        modal = document.getElementById('unit-rental-history-modal');
+    }
+
+    document.getElementById('urh-title').innerText = `${unitItem.merk || ''} ${unitItem.tipe || ''} (${unitItem.kode_toko || '-'})`;
+    document.getElementById('urh-subtitle').innerText = `SN: ${unitItem.sn || '-'} • Total ${rentals.length}x Transaksi Penyewaan`;
+
+    const body = document.getElementById('urh-body');
+    body.innerHTML = rentals.map((r, idx) => {
+        const matchedDetail = Array.isArray(r.unit_items) ? r.unit_items.find(it => it.key === unitKey) : null;
+        const unitSatuan = matchedDetail?.satuan_sewa || r.paket_sewa || 'Hari';
+        const unitTarif = matchedDetail
+            ? `Rp ${Number(matchedDetail.harga_satuan || 0).toLocaleString('id-ID')} / ${escapeHtml(unitSatuan)}${matchedDetail.subtotal !== undefined ? ` · Subtotal Rp ${Number(matchedDetail.subtotal || 0).toLocaleString('id-ID')}` : ''}`
+            : null;
+        const extCount = Array.isArray(r.riwayat_perpanjangan) ? r.riwayat_perpanjangan.length : 0;
+        const extensionRows = (Array.isArray(r.riwayat_perpanjangan) ? r.riwayat_perpanjangan : []).map(ext => `${escapeHtml(ext.dari_tgl || '-')} → ${escapeHtml(ext.sampai_tgl || '-')} (+Rp ${Number(ext.biaya_perpanjangan || 0).toLocaleString('id-ID')})`).join('; ');
+
+        return `
+            <div class="p-3 bg-white border border-slate-200 rounded-xl text-xs flex justify-between items-start gap-3">
+                <div class="space-y-1">
+                    <div class="font-bold text-slate-800">${idx + 1}. ${escapeHtml(r.penyewa || '-')} <span class="text-slate-400 font-normal">(${escapeHtml(r.cabang || '-')})</span></div>
+                    <div class="text-slate-500 font-mono">Periode: ${escapeHtml(r.tgl_mulai || '-')} s/d ${escapeHtml(r.tgl_selesai || '-')} ${extCount > 0 ? `<span class="text-purple-600 font-bold">(Perpanjangan ${extCount}x)</span>` : ''}</div>
+                    <div class="text-slate-500">WA: <span class="font-mono">${escapeHtml(r.no_wa || '-')}</span></div>
+                    ${unitTarif ? `<div class="text-cyan-700 font-semibold">Tarif Unit Ini: <span class="font-mono">${unitTarif}</span></div>` : ''}
+                    ${extensionRows ? `<div class="text-purple-700">Riwayat perpanjangan: ${extensionRows}</div>` : ''}
+                </div>
+                <div class="text-right shrink-0 space-y-1">
+                    <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${r.status === 'Selesai' ? 'bg-emerald-100 text-emerald-800' : (r.status === 'Perpanjangan' ? 'bg-purple-100 text-purple-800' : 'bg-blue-100 text-blue-800')}">${escapeHtml(r.status || 'Proses')}</span>
+                    <div class="font-bold text-slate-700 font-mono">Rp ${Number(r.total_biaya || 0).toLocaleString('id-ID')}</div>
+                </div>
+            </div>
+        `;
+    }).join('');
+
+    modal.classList.remove('hidden');
 };
 
 window.nextPage = function() {

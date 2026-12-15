@@ -52,6 +52,9 @@ import './list-akun-cctv.js';    // Modul master akun CCTV terpisah
 window.currentTab = 'services';
 window.currentSubTab = ''; 
 window.selectedLaptopKeys = []; 
+window.selectedLaptopCustomPrices = {}; //(untuk form tambah penyewaan)
+window.selectedLaptopRentalSettings = {};
+window.editSelectedLaptopCustomPrices = {}; //(untuk modal edit penyewaan)
 window.editSelectedLaptopKeys = [];
 window.selectedPenjualanItems = []; // Menyimpan item keranjang belanja penjualan aktif
 
@@ -549,6 +552,8 @@ function switchTab(tabName) {
     sessionStorage.setItem('activeTab', tabName);
     
     window.selectedLaptopKeys = []; 
+    window.selectedLaptopCustomPrices = {};
+    window.selectedLaptopRentalSettings = {};
     
     const titles = { 
         dashboard: "Dashboard Operasional",
@@ -682,6 +687,17 @@ function switchTab(tabName) {
             }
         }, 50);
     }
+
+    if (tabName === 'penyewaan') {
+        window.selectedLaptopKeys = [];
+        window.selectedLaptopCustomPrices = {};
+        window.selectedLaptopRentalSettings = {};
+        setTimeout(() => {
+            if (window.populateLaptopCheckboxes) window.populateLaptopCheckboxes();
+            if (window.recalculatePenyewaanTotal) window.recalculatePenyewaanTotal();
+        }, 50);
+    }
+    
 
     const searchBar = document.getElementById('search-bar');
     if (searchBar) searchBar.value = ''; 
@@ -1111,6 +1127,9 @@ function initApp() {
         if (node === 'master_jasa' && isPermitted(perms.services)) {
             permitSync = true;
         }
+        if (node === 'penyewaan' && isPermitted(perms.list_laptop)) {
+            permitSync = true;
+        }
         if (node === 'riwayat_opname') {
             permitSync = true; // Selalu sinkronkan riwayat opname
         }
@@ -1147,6 +1166,9 @@ function initApp() {
 
             if (window.currentTab === node) {
                 if (window.renderTable) window.renderTable(); 
+            }
+            if (node === 'penyewaan' && window.currentTab === 'list_laptop') {
+                if (window.renderTable) window.renderTable();
             }
 
             // Real-time synchronization saat data laptop_display masuk dari Cloud
