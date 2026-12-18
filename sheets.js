@@ -4,7 +4,7 @@
    1. Bulanan (Spreadsheet Umum Lama)
    2. Kustom Tanggal (Buat File Baru di Drive)
    3. Display Only (4 Tab Khusus Display)
-   4. [BARU] Buku Besar 5 Master Data & Dashboard Interaktif Permanen
+   4. [BARU] Buku Besar 6 Master Data Permanen
    ========================================================================== */
 import { parseDate } from './utils.js';
 
@@ -622,19 +622,38 @@ window.executeGoogleSheetsSync = async function() {
             const rawPenyewaan = cloud.penyewaan || [];
             const rawUnits = cloud.list_laptop || [];
             const rawCctv = cloud.cctv || [];
+            const rawOffice = cloud.list_office || [];
+            const officeForSync = rawOffice.map(o => {
+                const office = o || {};
+                return {
+                    tanggal: office.tanggal || '',
+                    cabang: office.cabang || '',
+                    nama_user: office.nama_user || '',
+                    akun: office.akun || '',
+                    tipe_akun: office.tipe_akun || '',
+                    office: office.office || '',
+                    server_utama: office.server_utama || '',
+                    name: office.name || '',
+                    masa_aktif: office.masa_aktif || '',
+                    workspace_expired: office.workspace_expired || '',
+                    workspace_aktif: office.workspace_aktif || '',
+                    status: office.status || ''
+                };
+            });
 
             const payload = {
                 mode: 'master_ledger',
-                period: 'Buku Besar & Dashboard',
+                period: 'Master Data',
                 allServices: rawServices,
                 allDisplay: rawDisplay,
                 allPenyewaan: rawPenyewaan,
                 allUnitPenyewaan: rawUnits,
-                allCctv: rawCctv
+                allCctv: rawCctv,
+                allOffice: officeForSync
             };
 
             if (window.showToast) {
-                window.showToast("Menyinkronkan 5 Tab Buku Besar & Dashboard Interaktif...", "info");
+                window.showToast("Menyinkronkan 6 Master Data...", "info");
             }
 
             await fetch(GOOGLE_SHEETS_WEBHOOK_URL, {
@@ -645,18 +664,18 @@ window.executeGoogleSheetsSync = async function() {
             });
 
             if (window.logActivity) {
-                window.logActivity('Lainnya', 'database', `Sinkronisasi Buku Besar 5 Master Data & Dashboard Interaktif.`);
+                window.logActivity('Lainnya', 'database', `Sinkronisasi 6 Master Data.`);
             }
 
             if (window.showToast) {
-                window.showToast("Berhasil! 5 Tab Buku Besar & Dashboard Interaktif telah diperbarui.", "success");
+                window.showToast("Berhasil! 6 Master Data telah diperbarui.", "success");
             }
 
             if (resultLinkCont) {
                 resultLinkCont.classList.remove('hidden');
-                if (resultMsg) resultMsg.innerHTML = `<i class="fa-solid fa-circle-check text-emerald-600"></i> Buku Besar Berhasil Disinkronkan!`;
+                if (resultMsg) resultMsg.innerHTML = `<i class="fa-solid fa-circle-check text-emerald-600"></i> 6 Master Data Berhasil Disinkronkan!`;
                 if (openNewSheetBtn) openNewSheetBtn.href = URL_SPREADSHEET_MASTER;
-                if (btnText) btnText.innerText = "Buka Spreadsheet Buku Besar & Dashboard";
+                if (btnText) btnText.innerText = "Buka Spreadsheet Master Data";
             }
             return;
         }

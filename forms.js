@@ -747,6 +747,7 @@ function handleUpdateSubmit(e) {
         updatedData.no_wa = document.getElementById('edit-no_wa').value;
         updatedData.tgl_mulai = tglMulaiVal;
         updatedData.tgl_selesai = tglSelesaiVal;
+        updatedData.tgl_perpanjangan = isPerpanjangan ? oldTglSelesai : (targetItem?.tgl_perpanjangan || '');
         updatedData.total_biaya = String(document.getElementById('edit-total_biaya').value || '').replace(/\D/g, '') || '0';
         updatedData.status = newStatus;
         updatedData.cabang = document.getElementById('edit-cabang')?.value || targetItem?.cabang || window.currentUser.branch || 'Head Office'; 

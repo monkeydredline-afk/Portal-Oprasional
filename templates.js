@@ -694,7 +694,7 @@ export const fieldsTemplate = {
 
 export const tableHeaders = {
     services: ['ID', 'No. Referensi', 'Tanggal', 'Cabang', 'Pelanggan', 'No. WhatsApp', 'Perangkat', 'Teknisi', 'Status', 'Aksi'],
-    penyewaan: ['ID', 'Tanggal', 'Cabang', 'Penyewa', 'No. WhatsApp', 'Unit & SN', 'Tanggal Sewa', 'Total Unit', 'Total Biaya', 'Status', 'Aksi'],
+    penyewaan: ['ID', 'Tanggal', 'Cabang', 'Penyewa', 'No. WhatsApp', 'Unit & SN', 'Tanggal Sewa', 'Tanggal Perpanjangan', 'Total Unit', 'Total Biaya', 'Status', 'Aksi'],
     cctv: ['ID', 'Tanggal Input', 'Tanggal Selesai', 'Cabang', 'Klien', 'Lokasi', 'Kamera', 'Tim Teknisi', 'Progres', 'Status', 'Aksi'],
     list_akun_cctv: ['ID', 'Cabang', 'Nama Pelanggan', 'Lokasi', 'Perangkat', 'Username', 'Password', 'Email', 'Password Email', 'Pola', 'Catatan', 'Aksi'],
     list_laptop: ['ID', 'Jenis Unit', 'Tanggal Input', 'Cabang', 'Kode Toko', 'Merk', 'Tipe', 'Serial Number (SN)', 'Spesifikasi Teknik', 'Harga Aset', 'Harga Sewa', 'Total Sewa', 'Status', 'Catatan', 'Aksi'],
@@ -711,7 +711,7 @@ export const tableHeaders = {
 
 export const dataKeysMapping = {
     services: ['id', 'no_ref', 'tanggal', 'cabang', 'pelanggan', 'no_wa', 'perangkat', 'teknisi', 'status'],
-    penyewaan: ['id', 'tanggal', 'cabang', 'penyewa', 'no_wa', 'unit', 'tgl_mulai', 'total_unit', 'total_biaya', 'status'],
+    penyewaan: ['id', 'tanggal', 'cabang', 'penyewa', 'no_wa', 'unit', 'tgl_mulai', 'tgl_perpanjangan', 'total_unit', 'total_biaya', 'status'],
     cctv: ['id', 'tanggal', 'tanggal_selesai', 'cabang', 'klien', 'lokasi', 'jumlah_cctv', 'tim_teknisi', 'progres', 'status'],
     list_akun_cctv: ['id', 'cabang', 'nama_pelanggan', 'lokasi', 'perangkat', 'username', 'password', 'email', 'password_email', 'pola', 'catatan'],
     list_laptop: ['id', 'jenis_unit', 'tanggal', 'cabang', 'kode_toko', 'merk', 'tipe', 'sn', 'spek', 'harga_aset', 'harga_sewa', 'jumlah_transaksi', 'status', 'catatan'],

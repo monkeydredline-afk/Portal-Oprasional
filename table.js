@@ -492,6 +492,8 @@ function renderTable() {
             } else if (key === 'tgl_mulai' && window.currentTab === 'penyewaan') {
                 const tglSelesai = item.tgl_selesai || '-';
                 rowHtml += `<td class="px-4 py-3 whitespace-nowrap"><span class="font-mono text-xs text-slate-700">${val} - ${tglSelesai}</span></td>`;
+            } else if (key === 'tgl_perpanjangan' && window.currentTab === 'penyewaan') {
+                rowHtml += `<td class="px-4 py-3 whitespace-nowrap"><span class="font-mono text-xs text-slate-700">${escapeHtml(item.tgl_perpanjangan || '-')}</span></td>`;
             } else if (key === 'total_unit' && window.currentTab === 'penyewaan') {
                 const totalUnitCount = Array.isArray(item._linkedLaptopKeys) && item._linkedLaptopKeys.length
                     ? item._linkedLaptopKeys.length
@@ -1652,6 +1654,7 @@ function openEditModal(firebaseKey) {
                 <div><label class="block text-xs font-semibold text-slate-500 mb-1">Tanggal Mulai</label><input type="date" id="edit-tgl_mulai" value="${targetItem.tgl_mulai || ''}" onchange="window.onEditPenyewaanDateOrUnitChange(true)" required class="w-full border p-2 text-sm rounded-lg"></div>
                 <div><label class="block text-xs font-semibold text-slate-500 mb-1">Tanggal Selesai</label><input type="date" id="edit-tgl_selesai" value="${targetItem.tgl_selesai || ''}" onchange="window.onEditPenyewaanDateOrUnitChange(true)" required class="w-full border p-2 text-sm rounded-lg"></div>
             </div>
+            <div><label class="block text-xs font-semibold text-slate-500 mb-1">Tanggal Perpanjangan</label><input type="date" id="edit-tgl_perpanjangan" value="${targetItem.tgl_perpanjangan || ''}" readonly class="w-full border p-2 text-sm rounded-lg bg-slate-100 text-slate-600 cursor-not-allowed"></div>
             <!-- Kotak Input Harga Sewa Perpanjangan (Otomatis muncul saat Tgl Selesai dimajukan) -->
             <div id="edit-perpanjangan-container" class="hidden md:col-span-2 bg-purple-50 border border-purple-300 rounded-xl p-3 space-y-2">
                 <div class="flex items-center justify-between">
